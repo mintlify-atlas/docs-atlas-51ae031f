@@ -1,0 +1,190 @@
+---
+title: "Yield prediction: using the /predict page"
+description: "Fill the four-layer form at /predict, select a preset, run FOHEM, and read per-layer yield cards with 80% confidence intervals and SHAP feature scores."
+keywords: ["yield prediction", "FOHEM predict", "SHAP", "confidence interval", "LAI", "Beer-Lambert", "layer configuration"]
+---
+
+The `/predict` page is MultiSow's primary interface for running the FOHEM ML engine against your farm configuration. You supply agronomic parameters for each of the four strata layers — canopy, middle, understory, and belowground — and the engine returns a per-layer predicted yield in tonnes per hectare along with an 80% confidence interval, the top SHAP feature contributions, and Fuzzy Inference System stress scores. All results are retained in a server-side cache for 200 predictions, enabling you to load them directly into the explainability view.
+
+## Before you start
+
+<Note>
+  The `/predict` page calls `POST /ml/predict`. If no trained FOHEM model is available, the endpoint automatically falls back to a physics-guided heuristic predictor based on Beer-Lambert light interception and Liebig minimum nutrient factors. The response schema is identical in both cases, so UI cards render correctly regardless of which path ran.
+</Note>
+
+## Filling the prediction form
+
+### Farm-level fields
+
+At the top of the form you supply two farm-level values before opening any layer section.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| **Farm ID** | Text | Identifier stored with the prediction and used to group results in the dashboard. Any string is valid. |
+| **Acres** | Number | Total farm area. Used to scale LER and geometry recommendations displayed in the result header. |
+
+### Preset buttons
+
+Three preset buttons at the top of the form populate all layer fields at once from a saved agronomic profile.
+
+| Preset | Region | Soil type | Canopy crop |
+| --- | --- | --- | --- |
+| **Wayanad Classic** | Kerala | Laterite | Coconut Palm |
+| **Karnataka Spice** | Karnataka | Laterite | Silver Oak |
+| **Custom** | — | — | Clears all fields |
+
+Select a preset before opening layer sections to avoid overwriting values you have already entered.
+
+### Layer configuration
+
+Each of the four layers is a collapsible section. Expand a layer to reveal its field group.
+
+<Tabs>
+  <Tab title="Canopy layer">
+    The canopy layer (colour theme: green) represents tall trees at 15–25 m — coconut, teak, mango, silver oak, areca nut.
+
+    | Field | Unit | Notes |
+    | --- | --- | --- |
+    | Crop species | Dropdown | Sets species-specific defaults for k and LAI when a preset is active. |
+    | LAI | — | Leaf Area Index (0–8). Controls Beer-Lambert light extinction for all layers below. |
+    | k coefficient | — | Light extinction coefficient (0.3–0.7). Higher values mean denser canopy shade. |
+    | Row spacing | m | Horizontal distance between rows. |
+    | Soil N / P / K | ppm | Macronutrient concentrations at this stratum depth. |
+    | Soil pH | — | Target range 5.5–6.5 for most Indian intercropping systems. |
+    | VWC | cm³/cm³ | Volumetric water content. Optimal ~0.30. |
+    | GDD | — | Accumulated growing degree days from planting. |
+    | 7-day rainfall | mm | Total precipitation in the preceding seven days. |
+    | Solar elevation | ° | Sun angle at solar noon. Affects light interception geometry. |
+    | Root depth | cm | Maximum root penetration depth. |
+    | Root radius | cm | Lateral root spread radius used in the overlap calculation. |
+    | Canopy height | m | Mean canopy top height. |
+    | Path width | m | Spacing between plant rows left as access path. |
+    | Crop density | 0–1 | Normalised planting density (1 = maximum recommended density). |
+    | Shade fraction | 0–1 | Proportion of incident light blocked by this layer. Auto-calculated from LAI and k when a preset is loaded. |
+    | Root length density | cm/cm³ | Root length per unit soil volume; used in nutrient uptake modelling. |
+  </Tab>
+  <Tab title="Middle layer">
+    The middle layer (colour theme: yellow) covers medium-height crops at 5–10 m — banana, coffee, papaya, cocoa, guava. These crops are the most sensitive to shade fraction from the canopy above.
+
+    Fields are identical to the canopy layer. The key differentiator is shade fraction: a value above 0.6 triggers the FIS `shade_severe` rule and SHAP will flag it as a negative contributor.
+  </Tab>
+  <Tab title="Understory layer">
+    The understory layer (colour theme: orange) targets low-growing crops at 0.5–2 m — ginger, cardamom, pineapple. Row spacing is typically set in 30–50 cm range.
+
+    For understory crops, VWC and root overlap are the dominant stress factors. Ginger and cardamom prefer 20–40% diffuse light, so a shade fraction of 0.2–0.4 is beneficial rather than penalising.
+  </Tab>
+  <Tab title="Belowground layer">
+    The belowground layer (colour theme: amber) covers root crops and soil-level plants — turmeric, groundnut. Root depth and root radius fields are most influential here.
+
+    High root overlap between this layer and the understory frequently generates `nutrient_competition is SEVERE` rules in the FIS, especially when soil N is below 60 ppm.
+  </Tab>
+</Tabs>
+
+### Action buttons
+
+| Button | Behaviour |
+| --- | --- |
+| **Run Prediction** | Submits all four layer configurations to `POST /ml/predict`. Shows a loading spinner while the request is in flight. The button is disabled until the response arrives. |
+| **Reset All** | Clears every field in every layer section and removes the current result display. |
+
+## Reading the results
+
+After a successful prediction, the page replaces the action buttons area with a result panel.
+
+### Result header
+
+| Element | Description |
+| --- | --- |
+| Prediction ID | UUID generated server-side. Copy button copies it to clipboard. Pass this ID to `GET /ml/explain/{prediction_id}` to fetch SHAP and LIME details. |
+| Timestamp | UTC timestamp of when the prediction ran. |
+| System LER | Land Equivalent Ratio for the full four-layer system. A value above 1.0 means intercropping outperforms monoculture. Displayed with colour coding: green ≥ 1.5, yellow 1.0–1.5, red < 1.0. |
+
+### Per-layer result cards
+
+Each layer produces a separate result card containing five sections.
+
+<AccordionGroup>
+  <Accordion title="Predicted yield and confidence interval">
+    The primary number is the predicted yield in **tonnes per hectare (t/ha)** for that layer's crop mix. Below it, the 80% confidence interval is shown as a low–high range computed from 100 bootstrap samples:
+
+    - **ci_80_low** — 10th percentile of bootstrap predictions
+    - **ci_80_high** — 90th percentile of bootstrap predictions
+
+    A narrow interval (less than ±15%) indicates the model is well-calibrated for those input values. A wide interval suggests the inputs are outside the density of the training distribution.
+  </Accordion>
+  <Accordion title="Top SHAP features">
+    A horizontal bar chart shows the five features with the highest absolute SHAP values for this layer's prediction. Each bar is labelled with the feature name, its actual input value, and the SHAP contribution in t/ha.
+
+    - **Positive SHAP** (bar extends right) — the feature increased the predicted yield relative to the baseline
+    - **Negative SHAP** (bar extends left) — the feature decreased the predicted yield
+
+    Common high-impact features by layer:
+
+    | Layer | Typical top SHAP features |
+    | --- | --- |
+    | Canopy | LAI, k_coeff, GDD, solar_elevation |
+    | Middle | shade_fraction, soil_K, VWC |
+    | Understory | root_overlap, soil_N, VWC |
+    | Belowground | root_depth, root_overlap, soil_N |
+
+    Click **Explain This Layer** to open the full explainability view with SHAP waterfall plot and LIME analysis for that layer.
+  </Accordion>
+  <Accordion title="FIS stress scores">
+    Four stress indicators from the Fuzzy Inference System, each on a 0–1 scale:
+
+    | Score | High value means |
+    | --- | --- |
+    | light_competition | Canopy is blocking light to lower layers. Consider pruning or wider row spacing. |
+    | nutrient_stress | Root competition or soil deficiency is limiting nutrient uptake. |
+    | water_stress | Crops are experiencing drought stress at current VWC. |
+    | competition | Aggregate stress across all three dimensions. |
+
+    Scores above 0.7 are highlighted in red and indicate the configuration needs adjustment before planting.
+  </Accordion>
+  <Accordion title="Model weights used">
+    The four weights `[w_fis, w_rf, w_cb, w_elm]` the GA converged to during training for this layer. These are informational — they show how much each sub-model contributed to the final ensemble prediction. If the FOHEM model is untrained, the heuristic fallback reports `[0.25, 0.30, 0.25, 0.20]`.
+  </Accordion>
+  <Accordion title="Explain this layer button">
+    Opens the explainability tool pre-loaded with this prediction's ID and layer. The explainability tool shows a SHAP waterfall plot, LIME local contributions for the FIS and ELM sub-models, a natural language summary generated by Claude (or a template fallback), and three actionable recommendations.
+
+    See [Explainability](/ai-ml/explainability) for details on interpreting those outputs.
+  </Accordion>
+</AccordionGroup>
+
+## Interpreting a complete prediction
+
+A well-configured prediction typically shows:
+
+- System LER in the 1.5–2.2 range
+- Canopy layer yield 6–10 t/ha, middle 14–20 t/ha, understory 10–15 t/ha, belowground 12–18 t/ha
+- No FIS stress scores above 0.7
+- SHAP top feature is LAI or shade_fraction, with a positive contribution
+
+<Warning>
+  If all four layers show identical yield values and the confidence interval is exactly ±15%, the heuristic predictor ran instead of the trained FOHEM model. Train the model with `POST /ml/train/bootstrap` or supply real farm observation data to enable full FOHEM predictions.
+</Warning>
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="The Run Prediction button does nothing">
+    Ensure both Farm ID and Acres fields are filled. The API returns HTTP 422 if required fields are missing, which prevents the result panel from rendering.
+  </Accordion>
+  <Accordion title="LER is below 1.0">
+    An LER below 1.0 means the current configuration is less productive than monoculture. Common causes: shade fraction above 0.8 in the middle layer, root overlap above 0.7 between adjacent layers, or soil N below 30 ppm. Use the Optimizer page to find a configuration with higher LER before adjusting manually.
+  </Accordion>
+  <Accordion title="Confidence interval is very wide">
+    A CI spanning more than 50% of the predicted value indicates high uncertainty. This usually occurs when GDD, solar_elevation, or VWC values are at the extremes of their training ranges. Check that your inputs match the units in the field label (degrees, cm³/cm³, ppm) and that no value is left at zero by accident.
+  </Accordion>
+</AccordionGroup>
+
+## What's next
+
+<CardGroup cols={2}>
+  <Card title="Explainability" icon="magnifying-glass" href="/ai-ml/explainability">
+    Understand the SHAP waterfall and LIME outputs accessible from each layer result card.
+  </Card>
+  <Card title="Optimizer" icon="sliders" href="/ai-ml/optimizer">
+    Use the genetic algorithm optimizer to search for crop arrangements with better LER and profit.
+  </Card>
+</CardGroup>

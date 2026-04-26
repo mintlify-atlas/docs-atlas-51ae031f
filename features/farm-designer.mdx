@@ -1,0 +1,170 @@
+---
+title: "Interactive 3D farm designer: tools, layers, and canvas"
+description: "Use MultiSow's three-panel designer to configure farm settings, build a four-layer crop stack, explore the 3D canvas, and run FOHEM predictions."
+---
+
+MultiSow's farm designer at `/designer` is a three-panel workspace where you configure your farm parameters, build a crop layout across four strata layers, preview the result in a real-time Three.js 3D scene, and trigger FOHEM yield predictions — all from a single page. Every change you make in the sidebar is immediately reflected in the 3D view.
+
+## Layout overview
+
+The page is divided into three resizable panels:
+
+- **Left panel (320 px)** — Farm configuration, model selection (presets or custom), and the layer stack where you add crops
+- **Center panel (flexible)** — Tabbed area with 3D View, Planting Guide, AI Advisor, and Optimizer
+- **Right panel (280 px, collapsible)** — Live metrics and action buttons; collapse it with the toggle arrow on its left edge
+
+## Configuring your farm
+
+The top section of the left panel contains the farm configuration form. Set these fields before building your layout:
+
+| Field | Description |
+|---|---|
+| Acres / Cents | Farm size; both fields are linked — changing one updates the other |
+| Region | Choose Kerala, Karnataka, Tamil Nadu, Andhra Pradesh, Maharashtra, Telangana, or Other |
+| Soil type | Select from Alluvial, Black, Red, Laterite, Desert, or Mountain |
+| Goal | Max Profit, Max Yield, or Sustainability — used by the optimizer |
+| Budget (INR) | Establishment budget in rupees; constrains optimizer results |
+
+## Loading a preset model
+
+Below the configuration form, the **Model Selection** section lets you start from one of six pre-built regional configurations or build a custom layout from scratch.
+
+<Tabs>
+  <Tab title="Presets tab">
+    The presets list shows six regional models, each displaying the LER score, estimated yield per acre, and expected annual revenue range. Click any preset card to populate the layer stack with its crop configuration. The selected preset is highlighted with a green border.
+
+    Available presets and their key metrics:
+
+    | Preset | LER | Yield | Revenue |
+    |---|---|---|---|
+    | Wayanad Classic | 1.6 | 4.2 t/acre | ₹3.8L–₹5.2L/yr |
+    | Karnataka Spice Garden | 1.5 | 3.8 t/acre | ₹4.5L–₹6.0L/yr |
+    | Maharashtra Coconut-Mango | 1.4 | 3.5 t/acre | ₹2.5L–₹3.8L/yr |
+    | Tamil Nadu Tropical | 1.45 | 3.6 t/acre | ₹3.0L–₹4.2L/yr |
+    | Andhra Commercial | 1.5 | 4.0 t/acre | ₹3.5L–₹4.8L/yr |
+    | Cocoa Premium Research | 1.7 | 4.8 t/acre | ₹5.0L–₹7.5L/yr |
+  </Tab>
+  <Tab title="Custom tab">
+    Switch to **Custom** to build a layout from scratch using the layer stack below. No crops are pre-loaded; you add each species manually per layer.
+  </Tab>
+</Tabs>
+
+<Tip>
+Load a preset first, then switch to Custom to modify individual layers. Your changes persist even after switching between tabs.
+</Tip>
+
+## Building the layer stack
+
+The **Layer Stack** section organizes crops across four vertical strata. Each layer card shows the layer name, height range, current crops, and an **add** button that opens a species picker.
+
+<Steps>
+  <Step title="Open the species picker">
+    Click the **+** icon in the top-right corner of any layer card. A dropdown lists the available species for that layer.
+  </Step>
+  <Step title="Add a crop">
+    Click a species name to add it to the layer. Each entry shows the crop name and its default row spacing in meters.
+  </Step>
+  <Step title="Remove a crop">
+    Click the **×** icon next to any crop chip to remove it from the layer.
+  </Step>
+  <Step title="Repeat across layers">
+    A well-structured system typically has crops in all four layers. The right panel shows a layer distribution summary as you build.
+  </Step>
+</Steps>
+
+Available species per layer:
+
+<AccordionGroup>
+  <Accordion title="Top Layer (15–25 m)">
+    Coconut (7.5 m spacing), Teak (5 m), Jackfruit (8 m), Mango (10 m)
+  </Accordion>
+  <Accordion title="Middle Layer (3–10 m)">
+    Banana (3 m spacing), Coffee (2 m), Cocoa (3 m), Papaya (2.5 m)
+  </Accordion>
+  <Accordion title="Lower Layer (0.5–2 m)">
+    Ginger (0.5 m spacing), Turmeric (0.5 m), Cardamom (1 m), Pineapple (0.6 m)
+  </Accordion>
+  <Accordion title="Ground Layer (&lt;0.5 m)">
+    Black Pepper (0.3 m spacing), Vanilla (0.4 m), Betel Leaf (0.3 m)
+  </Accordion>
+</AccordionGroup>
+
+The **Compatibility Warning Panel** appears below the layer stack when you add crops with known allelopathy conflicts or excessive root zone overlap. Address warnings before running a prediction.
+
+## Using the center tabs
+
+The center panel switches between four views using the tab bar at the top.
+
+<Tabs>
+  <Tab title="3D View">
+    The 3D canvas renders your layout using Three.js instanced meshes. Plants are positioned according to their layer spacing and your configured farm area.
+
+    Camera controls:
+    - **Orbit** — left-click and drag to rotate around the farm
+    - **Zoom** — scroll wheel to move in and out
+    - **Pan** — right-click and drag, or middle-click and drag
+
+    The grid shows 1 m spacing with coordinate labels. Plant models update automatically when you add or remove crops from the layer stack.
+  </Tab>
+  <Tab title="Planting Guide">
+    Shows a planting schedule for the selected preset, including seasonal timing, spacing recommendations, and companion planting notes. This tab requires a preset to be selected — if you are using a fully custom layout, select the closest preset to get guide content.
+  </Tab>
+  <Tab title="AI Advisor">
+    A chat interface powered by the NLP backend. You can type any question or click one of the quick-chip prompts at the top:
+
+    - Suggest best crops for my soil
+    - Explain this LER score
+    - How do I improve yield?
+    - What are the risks?
+    - Generate planting schedule
+
+    Messages show a confidence percentage and source indicator below each assistant reply. The advisor uses your current farm configuration (soil type, region, goal) as context for its responses.
+  </Tab>
+  <Tab title="Optimizer">
+    Runs the NSGA-II genetic algorithm against your current configuration to find Pareto-optimal crop arrangements. Check the objectives you want to optimize — Maximize LER, Maximize Revenue, Minimize Water Use, Minimize Competition Index — then click **Run Optimizer**. Results appear as a JSON summary when the run completes.
+
+    <Note>
+    The optimizer calls `/ml/optimize/strata` on the backend. If the ML subsystem is not running, this tab will show no results. Use the dedicated `/optimize` page for the full multi-recommendation experience.
+    </Note>
+  </Tab>
+</Tabs>
+
+## Reading the live metrics panel
+
+The right panel updates whenever you run a prediction. It shows three primary metric cards and a layer distribution breakdown.
+
+<CardGroup cols={1}>
+  <Card title="LER Score" icon="chart-line">
+    Land Equivalent Ratio from the last FOHEM prediction. Green means ≥ 1.4 (strong intercropping advantage), amber means ≥ 1.0, red means below 1.0.
+  </Card>
+  <Card title="Total Plants" icon="seedling">
+    Plant count derived from your farm area and the per-layer spacing values. Updates immediately as you add or remove crops.
+  </Card>
+  <Card title="Farm Area" icon="map">
+    Displays area in both acres and cents. Reflects the value set in the configuration form.
+  </Card>
+</CardGroup>
+
+After running a prediction, a **Predicted Yield** section appears showing per-layer yields in tonnes.
+
+## Running a prediction
+
+Once your layer stack has at least one crop, click **Apply & Predict** at the bottom of the left panel. This button:
+
+1. Sends your full configuration to the FOHEM model via the `/ml/predict` endpoint
+2. Shows a spinning indicator and the label "Predicting…" while processing
+3. Populates the right panel with the LER score and per-layer yield predictions when done
+
+The button is disabled while a prediction is in progress or when the layer stack is empty.
+
+## Exporting your plan
+
+Click **Export Plan** in the right panel to download a JSON file containing your complete farm configuration and the latest prediction results. The file is named `multisow-<farm-name>.json` and can be re-imported or shared with collaborators.
+
+<Tip>
+Use **Run Full Analysis** in the right panel to send a prompt to the AI Advisor asking for a comprehensive review of your current configuration. The advisor will assess LER, layer balance, compatibility, and revenue projections.
+</Tip>
+
+## Undo and redo
+
+The undo and redo buttons in the left panel header revert and reapply changes to the layer stack and configuration. History is maintained for the full session with no step limit.

@@ -1,0 +1,106 @@
+---
+title: "Environment variable reference for MultiSow"
+description: "All environment variables MultiSow reads at startup, their default values, whether they are required, and how each one affects runtime behavior."
+keywords: ["environment variables", "configuration", "env", "secrets", "deployment"]
+---
+
+MultiSow reads its configuration exclusively from environment variables, which you set by copying `.env.example` to `.env` and filling in real values before starting any service. This page lists every variable the platform recognises, what it controls, and whether the application will start without it.
+
+<Note>
+Never commit your `.env` file to version control. The `.env.example` file is a safe template — it contains only placeholder values and is intentionally checked in.
+</Note>
+
+## Core
+
+These variables control the runtime environment and primary database connection.
+
+| Variable | Default | Required | Description |
+|---|---|---|---|
+| `MULTISOW_ENVIRONMENT` | `development` | No | Set to `production` in live deployments. Affects logging verbosity and feature flags. |
+| `MULTISOW_DATABASE_URL` | `sqlite:///./sql_app.db` | No | SQLAlchemy connection URL for the relational database. Use a PostgreSQL URL (`postgresql+asyncpg://...`) in production. |
+| `MULTISOW_POSTGRES_URL` | _(empty)_ | No | Optional secondary PostgreSQL/PostGIS URL for geospatial data. Not required for core functionality. |
+
+<Tip>
+In Docker Compose deployments the `web` service automatically uses the Compose-internal PostgreSQL URL `postgresql+asyncpg://multisow:multisow-pass@postgres:5432/multisow_db`. You do not need to set `MULTISOW_DATABASE_URL` manually when using the provided `docker-compose.yml`.
+</Tip>
+
+## InfluxDB
+
+MultiSow stores IoT sensor time-series data in InfluxDB 2.x. All four variables must point to the same InfluxDB instance.
+
+| Variable | Default | Required | Description |
+|---|---|---|---|
+| `MULTISOW_INFLUXDB_URL` | `http://localhost:8086` | Yes (for ML/IoT) | HTTP endpoint of your InfluxDB 2.x instance. |
+| `MULTISOW_INFLUXDB_TOKEN` | `multisow-dev-token` | Yes (for ML/IoT) | InfluxDB all-access token used to read and write measurements. |
+| `MULTISOW_INFLUXDB_ORG` | `multisow` | Yes (for ML/IoT) | InfluxDB organisation name, created during initialisation. |
+| `MULTISOW_INFLUXDB_BUCKET` | `sensor_data` | Yes (for ML/IoT) | Bucket where sensor measurements are written and read. |
+| `INFLUXDB_TOKEN` | `multisow-dev-token` | Yes (Docker) | Token passed to the InfluxDB container's init process. Must match `MULTISOW_INFLUXDB_TOKEN`. |
+
+<Warning>
+Change `INFLUXDB_TOKEN` from the default before running in production. The token is set once during container initialisation; changing it afterwards requires re-initialising the InfluxDB volume.
+</Warning>
+
+## Redis
+
+Redis acts as the broker for the `arq` background worker queue.
+
+| Variable | Default | Required | Description |
+|---|---|---|---|
+| `MULTISOW_REDIS_URL` | `redis://localhost:6379/0` | Yes (for background tasks) | Redis connection URL including database index. |
+
+## MLflow
+
+MLflow tracks ML experiments, parameters, and model artifacts.
+
+| Variable | Default | Required | Description |
+|---|---|---|---|
+| `MULTISOW_MLFLOW_TRACKING_URI` | `http://localhost:5000` | No | HTTP URL of the MLflow tracking server. If unset, MLflow logs to the local filesystem instead. |
+
+## ML model paths
+
+These paths are used by the FOHEM pipeline to read and write model checkpoints and feature store files.
+
+| Variable | Default | Required | Description |
+|---|---|---|---|
+| `MULTISOW_ML_MODEL_PATH` | `./data/models` | No | Directory where trained model files are saved and loaded from. |
+| `MULTISOW_FEATURE_STORE_PATH` | `./data/feature_store` | No | Directory used by the feature store for caching computed features. |
+| `MULTISOW_FOHEM_BOOTSTRAP_ON_STARTUP` | `true` | No | Set to `true` to attempt FOHEM initialisation when the backend starts. Training is still triggered manually via the `/ml/train` endpoint. |
+| `MULTISOW_FOHEM_AUTO_RETRAIN_THRESHOLD` | `50` | No | Number of new data points that triggers automatic retraining when the background worker is active. |
+
+## Frontend
+
+These variables are read by the Next.js frontend. Variables prefixed with `NEXT_PUBLIC_` are embedded in the browser bundle at build time.
+
+| Variable | Default | Required | Description |
+|---|---|---|---|
+| `BACKEND_URL` | `http://localhost:8001` | Yes | Server-side URL the Next.js server uses to call the FastAPI backend (e.g. in server components and API routes). Not exposed to the browser. |
+| `NEXT_PUBLIC_API_URL` | `http://localhost:8001` | Yes | Public URL of the FastAPI backend, embedded in the browser bundle. Must be reachable from the end-user's browser. |
+| `NEXT_PUBLIC_ENABLE_3D` | `true` | No | Set to `false` to disable Three.js 3D rendering, which reduces bundle size on low-end devices. |
+| `NEXT_PUBLIC_ENABLE_ML` | `true` | No | Set to `false` to hide ML-specific UI sections when the ML subsystem is not available. |
+
+## CORS
+
+| Variable | Default | Required | Description |
+|---|---|---|---|
+| `CORS_ORIGINS` | `http://localhost:3001,http://localhost:3000` | Yes | Comma-separated list of origins the FastAPI backend will accept cross-origin requests from. Add your production frontend domain here. |
+
+## NLP / Anthropic
+
+The NLP advisor uses the Anthropic Claude API. Without a valid key the NLP endpoints run in fallback mode, returning rule-based responses instead of Claude-generated advice.
+
+| Variable | Default | Required | Description |
+|---|---|---|---|
+| `ANTHROPIC_API_KEY` | _(empty)_ | No | API key for Anthropic Claude. Obtain yours at [console.anthropic.com](https://console.anthropic.com/settings/keys). |
+| `NLP_ENABLED` | `true` | No | Set to `false` to disable all NLP endpoints regardless of whether an API key is present. |
+| `NLP_MODEL` | `claude-opus-4-5` | No | Claude model ID to use for NLP requests. |
+| `NLP_MAX_TOKENS` | `400` | No | Maximum number of tokens in each NLP response. |
+| `NLP_LANGUAGE_DEFAULT` | `english` | No | Default language for NLP advisor responses. |
+
+<CardGroup cols={2}>
+  <Card title="Docker deployment" icon="docker" href="/deployment/docker">
+    See which variables each Docker Compose service uses and how to pass them to containers.
+  </Card>
+  <Card title="Production considerations" icon="shield-check" href="/deployment/production">
+    CORS setup, health checks, and HTTPS configuration for live deployments.
+  </Card>
+</CardGroup>

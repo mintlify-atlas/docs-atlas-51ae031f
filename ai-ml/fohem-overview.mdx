@@ -1,0 +1,190 @@
+---
+title: "FOHEM: Fuzzy-Optimized Hybrid Ensemble Model"
+description: "How FOHEM combines a Fuzzy Inference System, Random Forest, CatBoost, and ELM with a genetic weight optimizer to predict per-layer yields."
+keywords: ["FOHEM", "fuzzy inference", "ensemble model", "genetic optimizer", "yield prediction", "Beer-Lambert", "root overlap"]
+---
+
+FOHEM is the core machine-learning engine in MultiSow. It solves a problem that standard regression models cannot: predicting yield for four vertically stratified crop layers at once, where each layer competes with the others for light, water, and nutrients. Rather than treating those interactions as noise, FOHEM encodes them explicitly through physics equations and fuzzy rules, then combines the results with three statistical base learners whose weights are tuned by a genetic algorithm.
+
+## Architecture overview
+
+FOHEM runs in two sequential stages for each stratum layer — canopy, middle, understory, or belowground. Four independent FOHEM instances are managed by a `FOHEMSystem` coordinator that also computes the system-wide Land Equivalent Ratio (LER).
+
+<Steps>
+  <Step title="Stage 1A — Fuzzy Inference System">
+    The Mamdani Fuzzy Inference System (FIS) evaluates 12 agronomic input variables and produces three inter-crop stress scores: canopy light competition, nutrient competition, and water stress. These scores feed directly into the ensemble as an additional feature and serve as a yield proxy for the final weighting step.
+  </Step>
+  <Step title="Stage 1B — Ensemble base learners">
+    Three sub-models each predict yield independently from the GA-selected feature set augmented with the FIS aggregate stress score: a Random Forest (500 trees, depth 12), a CatBoost gradient booster (1,000 iterations, depth 8), and an Extreme Learning Machine with 1,024 hidden neurons.
+  </Step>
+  <Step title="Stage 2 — Genetic weight optimizer">
+    A real-valued genetic algorithm (population 100, generations 50) searches for the four-weight vector `[w_fis, w_rf, w_cb, w_elm]` that minimises mean absolute error on a held-out validation fold. Weights are normalised to sum to 1.
+  </Step>
+  <Step title="Final prediction">
+    The ensemble output combines all four components:
+
+    ```
+    Ŷ = w_fis × FIS_yield + w_rf × RF + w_cb × CB + w_elm × ELM
+    ```
+
+    Confidence intervals are computed by bootstrapping 100 samples at inference time, yielding a 10th–90th percentile range reported as the 80% CI.
+  </Step>
+</Steps>
+
+## Physics equations
+
+FOHEM grounds its predictions in established biophysical models rather than relying entirely on learned correlations.
+
+### Beer-Lambert light interception
+
+Light available to each stratum layer is calculated using the Beer-Lambert law applied through the canopy:
+
+```
+I = I₀ × exp(−k × LAI)
+```
+
+- `I₀` — incident photosynthetically active radiation (PAR) at the top of the canopy
+- `k` — extinction coefficient, specific to each crop species (range 0.3–0.7)
+- `LAI` — Leaf Area Index of the layer above
+
+The fraction of light intercepted by a layer is `f_int = 1 − exp(−k × LAI)`. Each descending layer receives the residual after attenuation by all layers above it.
+
+### Root overlap index
+
+The 3D root zone overlap between adjacent layers is approximated as:
+
+```
+overlap = π × (r₁ + r₂)² / spacing²
+```
+
+- `r₁`, `r₂` — root radius of each competing crop (cm)
+- `spacing` — row spacing (m), converted to consistent units
+
+Higher overlap drives higher nutrient competition in the FIS rules. Exponential root density decay with depth further modifies the effective overlap at any given soil horizon.
+
+### Water balance
+
+Evapotranspiration is estimated using the Penman-Monteith equation with crop-specific coefficients. The volumetric water content (VWC) consumed by each layer is subtracted in canopy-to-root order, so deeper layers experience cumulative water stress when upper layers are dense.
+
+### Nutrient uptake
+
+Nutrient availability follows Michaelis-Menten kinetics modified for inter-root competition. The N, P, and K depletion zones of each root system overlap in proportion to the root length density, so the FIS receives effective soil N, P, and K values already reduced by the competition model.
+
+## Fuzzy Inference System detail
+
+The FIS is a Mamdani system with 12 antecedents, 3 consequents, and 28 expert rules encoded from agronomic literature.
+
+<AccordionGroup>
+  <Accordion title="Input universes (antecedents)">
+    | Variable | Range | Membership labels |
+    | --- | --- | --- |
+    | LAI | 0 – 8 | LOW, MED, HIGH |
+    | soil_N | 0 – 200 ppm | LOW, MED, HIGH |
+    | VWC | 0.05 – 0.45 cm³/cm³ | DRY, MOIST, WET |
+    | root_overlap | 0 – 1 | LOW, MED, HIGH |
+    | shade_fraction | 0 – 1 | LOW, MED, HIGH |
+    | soil_pH | 4 – 9 | ACIDIC, OPTIMAL, ALKALINE |
+    | k_coeff | 0.3 – 0.7 | LOW, MED, HIGH |
+    | row_spacing | 0.5 – 6 m | NARROW, WIDE |
+    | GDD | 0 – 3000 | LOW, MED, HIGH |
+    | rainfall_7d | 0 – 200 mm | LOW, MED, HIGH |
+    | solar_elevation | 10 – 80° | LOW, MED, HIGH |
+    | crop_density | 0 – 1 | SPARSE, OPTIMAL, DENSE |
+  </Accordion>
+  <Accordion title="Output universes (consequents)">
+    | Variable | Range | Membership labels |
+    | --- | --- | --- |
+    | canopy_light_competition | 0 – 10 | LOW, MODERATE, SEVERE |
+    | nutrient_competition | 0 – 10 | LOW, MODERATE, SEVERE |
+    | water_stress | 0 – 10 | LOW, MODERATE, HIGH |
+
+    The aggregate stress score fed to the ensemble is:
+
+    ```
+    aggregate = 0.4 × canopy_light_competition + 0.35 × nutrient_competition + 0.25 × water_stress
+    ```
+  </Accordion>
+  <Accordion title="Selected fuzzy rules (sample)">
+    | Rule | Antecedent | Consequent |
+    | --- | --- | --- |
+    | R1 | IF LAI is HIGH AND k_coeff is HIGH | canopy_light_competition is SEVERE |
+    | R3 | IF row_spacing is WIDE AND LAI is LOW | canopy_light_competition is LOW |
+    | R9 | IF root_overlap is HIGH AND soil_N is LOW | nutrient_competition is SEVERE |
+    | R17 | IF VWC is DRY AND GDD is HIGH | water_stress is HIGH |
+    | R26 | IF LAI is HIGH AND root_overlap is HIGH AND soil_N is LOW | nutrient_competition is SEVERE |
+
+    When `scikit-fuzzy` is not installed, the system substitutes a validated parametric fallback that approximates the rule outputs using linear scaling of the same input variables.
+  </Accordion>
+</AccordionGroup>
+
+## Ensemble sub-models
+
+<Tabs>
+  <Tab title="Random Forest">
+    The `RandomForestSubModel` wraps scikit-learn's `RandomForestRegressor` with 500 trees, max depth 12, and minimum 5 samples per leaf. It is the base model used during GA feature selection in Stage 1. Feature importances from the trained RF are also used as a fallback when SHAP is not installed.
+
+    ```python
+    # Key hyperparameters
+    n_estimators=500, max_depth=12, min_samples_leaf=5, n_jobs=-1
+    ```
+  </Tab>
+  <Tab title="CatBoost">
+    `CatBoostSubModel` wraps CatBoost's `CatBoostRegressor` (1,000 iterations, depth 8, learning rate 0.05, L2 regularisation 3.0). CatBoost handles the crop species string column natively without one-hot encoding. If the `catboost` package is absent, the sub-model transparently falls back to scikit-learn's `GradientBoostingRegressor` with equivalent settings.
+
+    ```python
+    iterations=1000, depth=8, learning_rate=0.05, l2_leaf_reg=3.0
+    ```
+  </Tab>
+  <Tab title="ELM">
+    The `ELMSubModel` is an Extreme Learning Machine: a single hidden layer of 1,024 ReLU neurons whose input weights and biases are randomly initialised and frozen. Only the output weights `β` are fitted, using the Moore-Penrose pseudo-inverse via `numpy.linalg.lstsq`. Training is O(n) and completes in milliseconds even on CPU.
+
+    ```
+    H = relu(X @ W + b)        # W, b frozen at init
+    β = lstsq(H, y)            # closed-form solution
+    ŷ = H @ β
+    ```
+  </Tab>
+</Tabs>
+
+## Genetic weight optimizer detail
+
+`GAWeightOptimizer` searches for a weight vector `[w_fis, w_rf, w_cb, w_elm]` that minimises MAE on the validation fold. Each individual in the population is a 4-dimensional non-negative vector normalised to sum to 1 using a Dirichlet initialisation.
+
+- **Crossover**: arithmetic blend — `o1 = α·p1 + (1−α)·p2`
+- **Mutation**: Gaussian noise with σ = 0.05, followed by renormalisation
+- **Selection**: tournament selection (size 3)
+- **Elitism**: top 10% of individuals carry forward unchanged
+- **Early stopping**: convergence when max weight change < 0.001 across consecutive generations
+
+A parallel `GAFeatureSelector` uses a binary chromosome GA (population 200, generations 100, two-point crossover, per-bit mutation 0.01) to select which features from the full 18-variable set to pass to the ensemble. Both GA components fall back to random search when DEAP is not installed.
+
+## System-wide LER computation
+
+After all four layers produce predictions, `FOHEMSystem` computes the Land Equivalent Ratio:
+
+```
+LER = Σ (yield_intercrop_layer / yield_monocrop_layer)
+```
+
+An LER above 1.0 means the intercropping system produces more total output than growing each crop as a monocrop would on the same land. MultiSow's target range for well-designed systems is 1.5–2.2.
+
+<Note>
+  FOHEM requires at least one trained layer model before predictions can be served. Call `POST /ml/train/bootstrap` to initialise all four layer models on synthetic data if you do not yet have farm observations. The heuristic predictor (`_heuristic_predict`) is used automatically when no trained FOHEM model is available, producing valid output for all API consumers.
+</Note>
+
+## What's next
+
+<CardGroup cols={2}>
+  <Card title="Yield prediction" icon="chart-line" href="/ai-ml/yield-prediction">
+    Use the /predict page to submit layer configurations and read per-layer yield cards and SHAP features.
+  </Card>
+  <Card title="Optimizer" icon="sliders" href="/ai-ml/optimizer">
+    Run the genetic algorithm optimizer at /optimize to find Pareto-optimal crop arrangements.
+  </Card>
+  <Card title="Explainability" icon="magnifying-glass" href="/ai-ml/explainability">
+    Understand SHAP and LIME outputs and how to access natural language explanations from prediction results.
+  </Card>
+  <Card title="NLP advisor" icon="message" href="/ai-ml/nlp-advisor">
+    Describe your farm in plain language to auto-fill the designer or get multi-turn advice in seven languages.
+  </Card>
+</CardGroup>

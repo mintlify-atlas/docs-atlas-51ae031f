@@ -1,0 +1,242 @@
+---
+title: "Crops API: list all crop records and create new ones"
+description: "MultiSow endpoints for crop management — list all crops with stratum and agronomic data, or create a new crop record tied to a vertical layer."
+---
+
+MultiSow stores crops as database records tied to a vertical stratum layer (Overstory, Middle, Understory, or Vertical). This page documents the two crop management endpoints: listing the full crop library and creating new entries. Both endpoints are available without authentication on a running backend instance.
+
+## List crops
+
+Retrieve all crops in the database. Results include the associated stratum object. Use `skip` and `limit` to paginate over large datasets.
+
+```http
+GET /api/crops/
+```
+
+### Query parameters
+
+<ParamField query="skip" type="integer">
+  Number of records to skip. Defaults to `0`. Use with `limit` for pagination.
+</ParamField>
+
+<ParamField query="limit" type="integer">
+  Maximum number of records to return. Defaults to `100`.
+</ParamField>
+
+### Response
+
+Returns an array of crop objects. Each object includes the full stratum record nested under the `stratum` key.
+
+<ResponseField name="[].id" type="integer">
+  Auto-incremented primary key for the crop record.
+</ResponseField>
+
+<ResponseField name="[].name" type="string">
+  Unique display name of the crop (e.g., `"Coconut Palm"`, `"Cardamom"`).
+</ResponseField>
+
+<ResponseField name="[].stratum_id" type="integer">
+  Foreign key referencing the stratum this crop belongs to.
+</ResponseField>
+
+<ResponseField name="[].light_requirement" type="string">
+  Light requirement category for this crop (e.g., `"High"`, `"Medium"`, `"Low"`).
+</ResponseField>
+
+<ResponseField name="[].soil_type_compatibility" type="array">
+  List of compatible soil type strings (e.g., `["laterite", "loamy"]`). May be `null` when no constraint is specified.
+</ResponseField>
+
+<ResponseField name="[].intercrop_layer" type="string">
+  Intercropping position within the canopy system. One of `canopy`, `midstory`, `understory`, or `groundcover`. May be `null`.
+</ResponseField>
+
+<ResponseField name="[].spacing_m" type="number">
+  Recommended row and plant spacing in metres. May be `null`.
+</ResponseField>
+
+<ResponseField name="[].yield_t_ha" type="number">
+  Typical yield in tonnes per hectare. May be `null`.
+</ResponseField>
+
+<ResponseField name="[].created_at" type="string">
+  ISO 8601 timestamp of when the record was created.
+</ResponseField>
+
+<ResponseField name="[].stratum" type="object">
+  The stratum layer this crop belongs to. `null` if no stratum is associated.
+
+  <Expandable title="stratum fields">
+    <ResponseField name="id" type="integer">
+      Primary key of the stratum record.
+    </ResponseField>
+    <ResponseField name="name" type="string">
+      Stratum layer name (e.g., `"Overstory"`, `"Middle"`, `"Understory"`, `"Vertical"`).
+    </ResponseField>
+    <ResponseField name="description" type="string">
+      Optional description of the stratum layer. May be `null`.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Example
+
+```bash
+curl http://localhost:8001/api/crops/?skip=0&limit=10
+```
+
+```json
+[
+  {
+    "id": 1,
+    "name": "Coconut Palm",
+    "stratum_id": 1,
+    "light_requirement": "High",
+    "soil_type_compatibility": ["laterite", "loamy"],
+    "intercrop_layer": "canopy",
+    "spacing_m": 8.0,
+    "yield_t_ha": 2.8,
+    "created_at": "2026-03-01T10:00:00",
+    "stratum": {
+      "id": 1,
+      "name": "Overstory",
+      "description": "Tall canopy trees forming the upper layer"
+    }
+  }
+]
+```
+
+---
+
+## Create crop
+
+Add a new crop record to the database. The crop must be assigned to an existing stratum via `stratum_id`.
+
+```http
+POST /api/crops/
+```
+
+### Request body
+
+<ParamField body="name" type="string" required>
+  Unique display name for the crop. Must not match an existing crop name.
+</ParamField>
+
+<ParamField body="stratum_id" type="integer" required>
+  ID of the stratum layer this crop belongs to. Must reference an existing stratum record.
+</ParamField>
+
+<ParamField body="light_requirement" type="string" required>
+  Light requirement category. Common values: `"High"`, `"Medium"`, `"Low"`.
+</ParamField>
+
+<ParamField body="soil_type_compatibility" type="array">
+  List of compatible soil type strings. Example: `["laterite", "loamy", "red"]`. Omit or pass `null` for no restriction.
+</ParamField>
+
+<ParamField body="intercrop_layer" type="string">
+  Intercropping position in the canopy system. One of `canopy`, `midstory`, `understory`, or `groundcover`.
+</ParamField>
+
+<ParamField body="spacing_m" type="number">
+  Recommended row and plant spacing in metres (e.g., `8.0`).
+</ParamField>
+
+<ParamField body="yield_t_ha" type="number">
+  Typical yield in tonnes per hectare (e.g., `2.8`).
+</ParamField>
+
+### Response
+
+Returns the newly created crop object, including the auto-generated `id`, `created_at` timestamp, and the nested `stratum` object.
+
+<ResponseField name="id" type="integer">
+  Auto-assigned primary key for the new record.
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  Name of the created crop as stored.
+</ResponseField>
+
+<ResponseField name="stratum_id" type="integer">
+  Stratum FK as provided in the request.
+</ResponseField>
+
+<ResponseField name="light_requirement" type="string">
+  Light requirement as provided.
+</ResponseField>
+
+<ResponseField name="soil_type_compatibility" type="array">
+  Soil type list as provided, or `null`.
+</ResponseField>
+
+<ResponseField name="intercrop_layer" type="string">
+  Intercrop layer as provided, or `null`.
+</ResponseField>
+
+<ResponseField name="spacing_m" type="number">
+  Spacing value as provided, or `null`.
+</ResponseField>
+
+<ResponseField name="yield_t_ha" type="number">
+  Yield value as provided, or `null`.
+</ResponseField>
+
+<ResponseField name="created_at" type="string">
+  ISO 8601 creation timestamp assigned by the server.
+</ResponseField>
+
+<ResponseField name="stratum" type="object">
+  Resolved stratum record for the given `stratum_id`.
+
+  <Expandable title="stratum fields">
+    <ResponseField name="id" type="integer">
+      Primary key of the stratum record.
+    </ResponseField>
+    <ResponseField name="name" type="string">
+      Stratum layer name.
+    </ResponseField>
+    <ResponseField name="description" type="string">
+      Optional stratum description. May be `null`.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:8001/api/crops/ \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Cardamom",
+    "stratum_id": 3,
+    "light_requirement": "Low",
+    "soil_type_compatibility": ["laterite", "loamy"],
+    "intercrop_layer": "understory",
+    "spacing_m": 0.4,
+    "yield_t_ha": 0.15
+  }'
+```
+
+```json
+{
+  "id": 7,
+  "name": "Cardamom",
+  "stratum_id": 3,
+  "light_requirement": "Low",
+  "soil_type_compatibility": ["laterite", "loamy"],
+  "intercrop_layer": "understory",
+  "spacing_m": 0.4,
+  "yield_t_ha": 0.15,
+  "created_at": "2026-04-26T09:30:00",
+  "stratum": {
+    "id": 3,
+    "name": "Understory",
+    "description": "Shade-tolerant plants beneath the middle layer"
+  }
+}
+```
+
+<Note>
+  If `stratum_id` does not match an existing stratum, the database will return a foreign-key constraint error and the backend will respond with HTTP 422.
+</Note>

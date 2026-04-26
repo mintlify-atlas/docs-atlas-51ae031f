@@ -1,0 +1,681 @@
+---
+title: 'ML Predict API: Yield Forecasting and Explainability'
+description: 'Submit multi-layer strata inputs to the FOHEM ensemble, retrieve SHAP and LIME explanations per prediction, and trigger model training runs.'
+keywords: ['ml predict', 'yield prediction', 'FOHEM', 'SHAP', 'LIME', 'StrataInput', 'intercropping']
+---
+
+MultiSow's prediction endpoints expose the FOHEM (Fuzzy-Optimized Hybrid Ensemble Model) engine. This page covers how to submit a `StrataInput` payload describing up to four crop layers, read the per-layer yield forecasts that come back, retrieve SHAP and LIME explanations for any stored prediction, and trigger bootstrap or incremental training runs when you have new data.
+
+---
+
+## POST /ml/predict
+
+Run a full FOHEM yield prediction across all configured strata layers. When the FOHEM model has been trained, the ensemble (Random Forest + CatBoost + ELM weighted by the genetic optimizer) is used. If the model is not yet trained, a physics-guided Beer-Lambert heuristic is applied automatically.
+
+### Request body
+
+<ParamField body="farm_id" type="string" required>
+  Unique farm identifier. Scopes the prediction to a specific farm and is embedded in the cached result for downstream explain calls.
+</ParamField>
+
+<ParamField body="layers" type="object[]" required>
+  Between one and four layer configuration objects. Each object must include a `layer` discriminator and the full agronomic parameter set described below.
+
+  <Expandable title="Layer object properties">
+    <ParamField body="layer" type="string" required>
+      Stratum identifier. One of `canopy`, `middle`, `understory`, or `belowground`.
+    </ParamField>
+
+    <ParamField body="crop_species" type="string" required>
+      Primary crop species name for this stratum (e.g., `coconut`, `banana`, `ginger`).
+    </ParamField>
+
+    <ParamField body="LAI" type="number" required placeholder="0–10">
+      Leaf Area Index in m²/m². Controls Beer-Lambert light interception. Valid range: `0` to `10`.
+    </ParamField>
+
+    <ParamField body="k_coeff" type="number" required placeholder="0.2–0.8">
+      Species-specific light extinction coefficient used in `I = I₀ × exp(-k × LAI)`. Valid range: `0.2` to `0.8`.
+    </ParamField>
+
+    <ParamField body="row_spacing_m" type="number" required placeholder="0.3–10.0">
+      Row spacing in metres. Valid range: `0.3` to `10.0`.
+    </ParamField>
+
+    <ParamField body="soil_N" type="number" required>
+      Soil nitrogen content in mg/kg. Must be `≥ 0`.
+    </ParamField>
+
+    <ParamField body="soil_P" type="number" required>
+      Soil phosphorus content in mg/kg. Must be `≥ 0`.
+    </ParamField>
+
+    <ParamField body="soil_K" type="number" required>
+      Soil potassium content in cmol/kg. Must be `≥ 0`.
+    </ParamField>
+
+    <ParamField body="soil_pH" type="number" required placeholder="3.0–11.0">
+      Soil pH. Valid range: `3.0` to `11.0`.
+    </ParamField>
+
+    <ParamField body="VWC" type="number" required placeholder="0.0–0.6">
+      Volumetric water content in cm³/cm³. Valid range: `0.0` to `0.6`. Optimal value is approximately `0.30`.
+    </ParamField>
+
+    <ParamField body="GDD" type="number" required>
+      Accumulated growing degree-days for the current season. Must be `≥ 0`.
+    </ParamField>
+
+    <ParamField body="rainfall_7d" type="number" required>
+      Cumulative rainfall in the last 7 days, in mm. Must be `≥ 0`.
+    </ParamField>
+
+    <ParamField body="solar_elevation_deg" type="number" required placeholder="0–90">
+      Solar elevation angle in degrees at the time of observation. Valid range: `0` to `90`.
+    </ParamField>
+
+    <ParamField body="root_depth_cm" type="number" required placeholder="1–300">
+      Maximum rooting depth in cm. Valid range: `1` to `300`.
+    </ParamField>
+
+    <ParamField body="root_radius_cm" type="number" required placeholder="1–300">
+      Lateral root influence radius in cm. Used in the root overlap index calculation `overlap = π × (r₁ + r₂)² / spacing²`. Valid range: `1` to `300`.
+    </ParamField>
+
+    <ParamField body="canopy_height_m" type="number" default="10.0" placeholder="0.1–30.0">
+      Canopy height in metres. Valid range: `0.1` to `30.0`.
+    </ParamField>
+
+    <ParamField body="shade_fraction" type="number" default="0.0" placeholder="0.0–1.0">
+      Fraction of incident light blocked by layers above this stratum. Valid range: `0.0` to `1.0`.
+    </ParamField>
+
+    <ParamField body="path_width_m" type="number" default="1.0" placeholder="0.1–10.0">
+      Strip (alley) width in metres between planted rows. Valid range: `0.1` to `10.0`.
+    </ParamField>
+
+    <ParamField body="crop_density" type="number" default="0.5" placeholder="0.0–1.0">
+      Normalised crop density. `0.0` = very sparse, `1.0` = maximum density. Valid range: `0.0` to `1.0`.
+    </ParamField>
+
+    <ParamField body="root_length_density" type="number" default="1.0" placeholder="0.0–10.0">
+      Root length density in cm/cm³. Feeds the Michaelis-Menten nutrient uptake model. Valid range: `0.0` to `10.0`.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField body="use_sensor_data" type="boolean" default="true">
+  When `true`, the server auto-fetches the latest IoT readings from InfluxDB to supplement or override the submitted layer values. Set to `false` to use only the values you provide.
+</ParamField>
+
+<ParamField body="monocrop_baselines" type="object">
+  Map of layer name to monocrop yield baseline in t/ha (e.g., `{"canopy": 8.0, "middle": 18.0}`). Used to compute the Land Equivalent Ratio. When omitted, the server uses built-in species defaults.
+</ParamField>
+
+<ParamField body="I_0" type="number" default="1800.0">
+  Incident photosynthetically active radiation (PAR) at the top of the canopy, in μmol/m²/s. Must be `≥ 0`.
+</ParamField>
+
+### Response
+
+<ResponseField name="prediction_id" type="string" required>
+  UUID for this prediction. Pass it to `/ml/explain/{prediction_id}` to retrieve SHAP and LIME breakdowns. Results are cached server-side for up to 200 predictions (LRU eviction).
+</ResponseField>
+
+<ResponseField name="farm_id" type="string" required>
+  Echo of the `farm_id` field from the request.
+</ResponseField>
+
+<ResponseField name="timestamp" type="string" required>
+  ISO 8601 UTC timestamp of when the prediction was computed.
+</ResponseField>
+
+<ResponseField name="layers" type="object" required>
+  Map of layer name (`canopy`, `middle`, `understory`, `belowground`) to per-layer prediction results.
+
+  <Expandable title="Per-layer prediction fields">
+    <ResponseField name="predicted_yield_t_ha" type="number" required>
+      Predicted yield for this stratum in tonnes per hectare.
+    </ResponseField>
+
+    <ResponseField name="ci_80_low" type="number" required>
+      Lower bound of the 80% confidence interval.
+    </ResponseField>
+
+    <ResponseField name="ci_80_high" type="number" required>
+      Upper bound of the 80% confidence interval.
+    </ResponseField>
+
+    <ResponseField name="top_shap_features" type="object[]" required>
+      List of the top SHAP feature contributions for this layer. Each entry contains `feature` (string), `shap_value` (number), and `feature_value` (number).
+    </ResponseField>
+
+    <ResponseField name="fis_stress_scores" type="object" required>
+      Fuzzy Inference System stress scores, keyed by stress type. Keys include `light_competition`, `nutrient_stress`, and `water_stress`. Values are in the range `[0, 1]`, where `1` means maximum stress.
+    </ResponseField>
+
+    <ResponseField name="weights_used" type="number[]" required>
+      Ensemble weights `[w_fis, w_rf, w_cb, w_elm]` applied to combine FIS, Random Forest, CatBoost, and ELM predictions into the final yield estimate.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="system_LER" type="number" required>
+  System-wide Land Equivalent Ratio. A value above `1.0` indicates that the intercropped system produces more total yield than equivalent monocrops on the same land.
+</ResponseField>
+
+<ResponseField name="optimal_geometry_recommendation" type="string" required>
+  Plain-text recommendation generated from the LER value, suggesting canopy adjustments or strata configuration changes.
+</ResponseField>
+
+<ResponseField name="model_version" type="string" required>
+  Identifies whether FOHEM ensemble (`fohem-v2.0`) or the physics heuristic fallback (`fohem-v2.0-heuristic`) was used.
+</ResponseField>
+
+### Examples
+
+<CodeGroup>
+
+```bash cURL
+curl --request POST \
+  --url https://api.multisow.app/ml/predict \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "farm_id": "farm-wayanad-001",
+    "I_0": 1800,
+    "use_sensor_data": false,
+    "layers": [
+      {
+        "layer": "canopy",
+        "crop_species": "coconut",
+        "LAI": 4.2,
+        "k_coeff": 0.45,
+        "row_spacing_m": 7.5,
+        "soil_N": 210,
+        "soil_P": 28,
+        "soil_K": 160,
+        "soil_pH": 6.2,
+        "VWC": 0.31,
+        "GDD": 3100,
+        "rainfall_7d": 42,
+        "solar_elevation_deg": 58,
+        "root_depth_cm": 120,
+        "root_radius_cm": 80,
+        "canopy_height_m": 18,
+        "shade_fraction": 0.0,
+        "path_width_m": 2.0,
+        "crop_density": 0.7,
+        "root_length_density": 1.2
+      },
+      {
+        "layer": "middle",
+        "crop_species": "banana",
+        "LAI": 5.1,
+        "k_coeff": 0.55,
+        "row_spacing_m": 3.0,
+        "soil_N": 210,
+        "soil_P": 28,
+        "soil_K": 160,
+        "soil_pH": 6.2,
+        "VWC": 0.31,
+        "GDD": 2200,
+        "rainfall_7d": 42,
+        "solar_elevation_deg": 58,
+        "root_depth_cm": 60,
+        "root_radius_cm": 40,
+        "canopy_height_m": 5,
+        "shade_fraction": 0.35,
+        "path_width_m": 1.0,
+        "crop_density": 0.8,
+        "root_length_density": 1.5
+      }
+    ]
+  }'
+```
+
+```python Python
+import requests
+
+payload = {
+    "farm_id": "farm-wayanad-001",
+    "I_0": 1800,
+    "use_sensor_data": False,
+    "layers": [
+        {
+            "layer": "canopy",
+            "crop_species": "coconut",
+            "LAI": 4.2,
+            "k_coeff": 0.45,
+            "row_spacing_m": 7.5,
+            "soil_N": 210,
+            "soil_P": 28,
+            "soil_K": 160,
+            "soil_pH": 6.2,
+            "VWC": 0.31,
+            "GDD": 3100,
+            "rainfall_7d": 42,
+            "solar_elevation_deg": 58,
+            "root_depth_cm": 120,
+            "root_radius_cm": 80,
+            "canopy_height_m": 18,
+            "shade_fraction": 0.0,
+            "path_width_m": 2.0,
+            "crop_density": 0.7,
+            "root_length_density": 1.2,
+        },
+        {
+            "layer": "middle",
+            "crop_species": "banana",
+            "LAI": 5.1,
+            "k_coeff": 0.55,
+            "row_spacing_m": 3.0,
+            "soil_N": 210,
+            "soil_P": 28,
+            "soil_K": 160,
+            "soil_pH": 6.2,
+            "VWC": 0.31,
+            "GDD": 2200,
+            "rainfall_7d": 42,
+            "solar_elevation_deg": 58,
+            "root_depth_cm": 60,
+            "root_radius_cm": 40,
+            "canopy_height_m": 5,
+            "shade_fraction": 0.35,
+            "path_width_m": 1.0,
+            "crop_density": 0.8,
+            "root_length_density": 1.5,
+        },
+    ],
+}
+
+response = requests.post(
+    "https://api.multisow.app/ml/predict",
+    json=payload,
+)
+data = response.json()
+print(data["prediction_id"])
+print(data["system_LER"])
+```
+
+</CodeGroup>
+
+<ResponseExample>
+
+```json 200
+{
+  "prediction_id": "a3f8c12d-4e91-4b70-9f2a-1d6b8c5e3f07",
+  "farm_id": "farm-wayanad-001",
+  "timestamp": "2026-04-26T08:34:21.047Z",
+  "model_version": "fohem-v2.0-heuristic",
+  "system_LER": 1.74,
+  "optimal_geometry_recommendation": "System LER = 1.74. Strong intercropping advantage detected. Recommended: maintain current strata configuration.",
+  "layers": {
+    "canopy": {
+      "predicted_yield_t_ha": 5.82,
+      "ci_80_low": 4.95,
+      "ci_80_high": 6.69,
+      "top_shap_features": [
+        { "feature": "LAI", "shap_value": 0.0960, "feature_value": 4.2 },
+        { "feature": "shade_fraction", "shap_value": 0.0, "feature_value": 0.0 },
+        { "feature": "soil_N", "shap_value": 0.2200, "feature_value": 210 },
+        { "feature": "VWC", "shap_value": 0.0120, "feature_value": 0.31 },
+        { "feature": "GDD", "shap_value": 0.0110, "feature_value": 3100 }
+      ],
+      "fis_stress_scores": {
+        "light_competition": 0.071,
+        "nutrient_stress": 0.093,
+        "water_stress": 0.085
+      },
+      "weights_used": [0.25, 0.30, 0.25, 0.20]
+    },
+    "middle": {
+      "predicted_yield_t_ha": 13.91,
+      "ci_80_low": 11.82,
+      "ci_80_high": 15.99,
+      "top_shap_features": [
+        { "feature": "LAI", "shap_value": 0.1680, "feature_value": 5.1 },
+        { "feature": "shade_fraction", "shap_value": -0.1750, "feature_value": 0.35 },
+        { "feature": "soil_N", "shap_value": 0.2200, "feature_value": 210 },
+        { "feature": "VWC", "shap_value": 0.0120, "feature_value": 0.31 },
+        { "feature": "GDD", "shap_value": 0.0220, "feature_value": 2200 }
+      ],
+      "fis_stress_scores": {
+        "light_competition": 0.348,
+        "nutrient_stress": 0.093,
+        "water_stress": 0.085
+      },
+      "weights_used": [0.25, 0.30, 0.25, 0.20]
+    }
+  }
+}
+```
+
+</ResponseExample>
+
+---
+
+## GET /ml/explain/{prediction_id}
+
+Retrieve SHAP-based explainability data for a stored prediction. The response includes a SHAP waterfall list, LIME-style feature contributions, a natural language summary generated by the NLP advisor, and a set of recommended management actions.
+
+<Note>
+  Predictions are held in a server-side LRU cache limited to 200 entries. If the prediction has been evicted, you will receive a `404`. Re-run `/ml/predict` to regenerate the explanation data.
+</Note>
+
+### Path parameters
+
+<ParamField path="prediction_id" type="string" required>
+  The UUID returned by `POST /ml/predict`.
+</ParamField>
+
+### Query parameters
+
+<ParamField query="layer" type="string" default="canopy">
+  Which stratum to explain. One of `canopy`, `middle`, `understory`, or `belowground`.
+</ParamField>
+
+### Response
+
+<ResponseField name="prediction_id" type="string" required>
+  Echo of the requested prediction UUID.
+</ResponseField>
+
+<ResponseField name="farm_id" type="string" required>
+  Farm identifier associated with this prediction.
+</ResponseField>
+
+<ResponseField name="layer" type="string" required>
+  The stratum layer that was explained.
+</ResponseField>
+
+<ResponseField name="shap_waterfall" type="object[]" required>
+  Ordered list of SHAP feature contributions for a waterfall chart. Each entry has `feature` (string), `contribution` (number — the SHAP value), and `value` (number — the actual feature value).
+</ResponseField>
+
+<ResponseField name="lime_contributions" type="object[]" required>
+  LIME surrogate model coefficients for the top eight input features. Each entry has `feature` (string), `weight` (number), and `value` (number).
+</ResponseField>
+
+<ResponseField name="natural_language_summary" type="string" required>
+  Plain-English explanation of the prediction, citing the dominant stress factor and LER. Generated by the Claude-powered NLP advisor; falls back to a template string when the API key is absent.
+</ResponseField>
+
+<ResponseField name="regional_summary" type="string" required>
+  Brief context note referencing the layer and region.
+</ResponseField>
+
+<ResponseField name="recommendation_actions" type="string[]" required>
+  Three actionable management suggestions derived from the dominant stress score.
+</ResponseField>
+
+### Examples
+
+<CodeGroup>
+
+```bash cURL
+curl --request GET \
+  --url 'https://api.multisow.app/ml/explain/a3f8c12d-4e91-4b70-9f2a-1d6b8c5e3f07?layer=middle'
+```
+
+```python Python
+import requests
+
+prediction_id = "a3f8c12d-4e91-4b70-9f2a-1d6b8c5e3f07"
+response = requests.get(
+    f"https://api.multisow.app/ml/explain/{prediction_id}",
+    params={"layer": "middle"},
+)
+print(response.json()["natural_language_summary"])
+```
+
+</CodeGroup>
+
+<ResponseExample>
+
+```json 200
+{
+  "prediction_id": "a3f8c12d-4e91-4b70-9f2a-1d6b8c5e3f07",
+  "farm_id": "farm-wayanad-001",
+  "layer": "middle",
+  "shap_waterfall": [
+    { "feature": "LAI", "contribution": 0.168, "value": 5.1 },
+    { "feature": "shade_fraction", "contribution": -0.175, "value": 0.35 },
+    { "feature": "soil_N", "contribution": 0.220, "value": 210 },
+    { "feature": "VWC", "contribution": 0.012, "value": 0.31 },
+    { "feature": "GDD", "contribution": 0.022, "value": 2200 }
+  ],
+  "lime_contributions": [
+    { "feature": "LAI", "weight": 0.0460, "value": 5.1 },
+    { "feature": "k_coeff", "weight": 0.0050, "value": 0.55 }
+  ],
+  "natural_language_summary": "Predicted yield for middle layer: 13.91 t/ha. System LER: 1.74 — indicating strong intercropping benefit. Primary stress factor: light competition (35%). Consider shade management and canopy pruning.",
+  "regional_summary": "Based on middle layer analysis for your region.",
+  "recommendation_actions": [
+    "Monitor soil moisture weekly during dry season.",
+    "Apply organic mulch (8 cm depth) around understory species.",
+    "Verify canopy pruning schedule to maintain optimal LAI."
+  ]
+}
+```
+
+</ResponseExample>
+
+---
+
+## GET /ml/explain/{prediction_id}/lime
+
+Retrieve a LIME (Local Interpretable Model-agnostic Explanations) breakdown for a stored prediction. LIME fits a linear surrogate in the local neighbourhood of the prediction point and returns per-feature weights and a quality score.
+
+### Path parameters
+
+<ParamField path="prediction_id" type="string" required>
+  The UUID returned by `POST /ml/predict`.
+</ParamField>
+
+### Response
+
+<ResponseField name="sub_model" type="string" required>
+  The sub-model explained. Defaults to `fis` (Fuzzy Inference System).
+</ResponseField>
+
+<ResponseField name="layer" type="string" required>
+  Stratum layer this explanation applies to.
+</ResponseField>
+
+<ResponseField name="feature_weights" type="object" required>
+  Map of feature name to surrogate model coefficient.
+</ResponseField>
+
+<ResponseField name="top_features" type="array" required>
+  Ordered list of `[feature_name, weight]` tuples for the most influential features.
+</ResponseField>
+
+<ResponseField name="intercept" type="number" required>
+  Intercept term of the linear surrogate.
+</ResponseField>
+
+<ResponseField name="local_r2" type="number" required>
+  R² of the surrogate fit in the local neighbourhood. Values closer to `1.0` indicate a more faithful local approximation.
+</ResponseField>
+
+<ResponseField name="natural_language_explanation" type="string" required>
+  Plain-text interpretation of the LIME weights.
+</ResponseField>
+
+### Examples
+
+<CodeGroup>
+
+```bash cURL
+curl --request GET \
+  --url 'https://api.multisow.app/ml/explain/a3f8c12d-4e91-4b70-9f2a-1d6b8c5e3f07/lime'
+```
+
+```python Python
+import requests
+
+prediction_id = "a3f8c12d-4e91-4b70-9f2a-1d6b8c5e3f07"
+response = requests.get(
+    f"https://api.multisow.app/ml/explain/{prediction_id}/lime"
+)
+data = response.json()
+print(data["local_r2"])
+print(data["top_features"])
+```
+
+</CodeGroup>
+
+---
+
+## POST /ml/train/bootstrap
+
+Initialize and train the FOHEM model from scratch using synthetically generated data. This is the first step when deploying MultiSow on a new server or after a model reset. Training runs asynchronously in a background thread; the response returns immediately with a job ID.
+
+### Request body
+
+<ParamField body="farm_ids" type="string[]" required>
+  List of farm identifiers to include in the training set. Pass `["*"]` to include all available farms.
+</ParamField>
+
+<ParamField body="layers" type="string[]" default='["canopy", "middle", "understory", "belowground"]'>
+  Which strata layers to train. Omit to train all four layers.
+</ParamField>
+
+<ParamField body="train_split" type="number" default="0.7">
+  Proportion of data to use for training. The remainder is split between validation and test sets.
+</ParamField>
+
+<ParamField body="val_split" type="number" default="0.15">
+  Proportion of data to reserve for validation during training.
+</ParamField>
+
+### Response
+
+<ResponseField name="job_id" type="string" required>
+  UUID for the background training job. Poll `GET /ml/train/{job_id}/status` to track progress.
+</ResponseField>
+
+<ResponseField name="status" type="string" required>
+  Initial status, always `queued` on creation.
+</ResponseField>
+
+<ResponseField name="progress_pct" type="number" required>
+  Training progress as a percentage (`0`–`100`).
+</ResponseField>
+
+<ResponseField name="current_layer" type="string">
+  The stratum layer currently being trained, or `null` if queued.
+</ResponseField>
+
+<ResponseField name="metrics_so_far" type="object" required>
+  Partial training metrics accumulated so far, keyed by layer name.
+</ResponseField>
+
+### Examples
+
+<CodeGroup>
+
+```bash cURL
+curl --request POST \
+  --url https://api.multisow.app/ml/train/bootstrap \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "farm_ids": ["farm-wayanad-001", "farm-karnataka-002"],
+    "layers": ["canopy", "middle", "understory", "belowground"],
+    "train_split": 0.7,
+    "val_split": 0.15
+  }'
+```
+
+```python Python
+import requests
+
+response = requests.post(
+    "https://api.multisow.app/ml/train/bootstrap",
+    json={
+        "farm_ids": ["farm-wayanad-001", "farm-karnataka-002"],
+        "layers": ["canopy", "middle", "understory", "belowground"],
+        "train_split": 0.7,
+        "val_split": 0.15,
+    },
+)
+job = response.json()
+print(job["job_id"])  # poll status with this ID
+```
+
+</CodeGroup>
+
+<ResponseExample>
+
+```json 200
+{
+  "job_id": "b91e4c7a-2f38-4d0e-bcf1-8e2d5a9f1c44",
+  "status": "queued",
+  "progress_pct": 0.0,
+  "current_layer": null,
+  "metrics_so_far": {}
+}
+```
+
+</ResponseExample>
+
+---
+
+## POST /ml/train/incremental
+
+Update an already-trained FOHEM model with new observations using partial fitting. The server validates the updated model against a hold-out set and automatically rolls back to the previous weights if accuracy drops below the pre-update baseline.
+
+### Request body
+
+<ParamField body="farm_ids" type="string[]" required>
+  Farm identifiers providing the new observations for the incremental update.
+</ParamField>
+
+<ParamField body="layers" type="string[]" default='["canopy", "middle", "understory", "belowground"]'>
+  Layers to update. You can target a single layer (e.g., `["canopy"]`) to avoid retraining unaffected strata.
+</ParamField>
+
+<ParamField body="train_split" type="number" default="0.7">
+  Proportion of new data used for the partial fit.
+</ParamField>
+
+<ParamField body="val_split" type="number" default="0.15">
+  Proportion reserved for post-update validation.
+</ParamField>
+
+### Response
+
+Same schema as `POST /ml/train/bootstrap`. Returns a `TrainJobStatus` object with a `job_id` for polling.
+
+### Examples
+
+<CodeGroup>
+
+```bash cURL
+curl --request POST \
+  --url https://api.multisow.app/ml/train/incremental \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "farm_ids": ["farm-wayanad-001"],
+    "layers": ["middle"],
+    "train_split": 0.8,
+    "val_split": 0.1
+  }'
+```
+
+```python Python
+import requests
+
+response = requests.post(
+    "https://api.multisow.app/ml/train/incremental",
+    json={
+        "farm_ids": ["farm-wayanad-001"],
+        "layers": ["middle"],
+        "train_split": 0.8,
+        "val_split": 0.1,
+    },
+)
+print(response.json()["job_id"])
+```
+
+</CodeGroup>

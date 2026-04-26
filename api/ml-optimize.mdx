@@ -1,0 +1,438 @@
+---
+title: 'ML Optimize API: Genetic Algorithm Strata Optimizer'
+description: 'Run the NSGA-II genetic algorithm or fast heuristic to find Pareto-optimal crop combinations that maximize yield, profit, and LER for your farm.'
+keywords: ['ml optimize', 'genetic algorithm', 'NSGA-II', 'strata optimization', 'crop recommendation', 'LER', 'intercropping']
+---
+
+MultiSow's optimization endpoints use the DEAP-powered NSGA-II genetic algorithm to search a large combinatorial space of crop configurations and return a ranked Pareto front of solutions that simultaneously maximize yield, profit, and Land Equivalent Ratio while minimizing resource competition. When you need a fast answer — for a mobile client or a low-latency UI interaction — a rule-based heuristic endpoint is also available.
+
+---
+
+## POST /ml/optimize/full
+
+Run the full genetic algorithm optimizer. The server evolves a population of strata configurations over multiple generations using NSGA-II multi-objective optimization, evaluating each configuration against four objectives: maximize yield, maximize profit, maximize LER, and minimize water use. The optimizer returns up to 10 Pareto-optimal solutions, ranked by LER.
+
+<Note>
+  Full optimization typically takes 5–30 seconds depending on `population_size` and `n_generations`. For real-time UI use, call `POST /ml/optimize/quick` instead.
+</Note>
+
+### Request body
+
+<ParamField body="farm_id" type="string" required>
+  Unique farm identifier. Embedded in the response for traceability.
+</ParamField>
+
+<ParamField body="acres" type="number" default="2.0" placeholder="0.1–1000">
+  Farm size in acres. Used to scale economic output estimates in the response. Valid range: `0.1` to `1000`.
+</ParamField>
+
+<ParamField body="optimization_goal" type="string" default="balanced">
+  Primary optimization objective. Accepted values: `maximize_yield`, `maximize_profit`, `maximize_ler`, or `balanced`. The `balanced` goal applies equal weight to all four objectives.
+</ParamField>
+
+<ParamField body="n_recommendations" type="number" default="5" placeholder="1–20">
+  Number of top solutions to return from the Pareto front. Valid range: `1` to `20`.
+</ParamField>
+
+<ParamField body="population_size" type="number" default="100" placeholder="20–500">
+  Number of individuals in the GA population. Higher values increase solution quality but extend runtime. Capped internally at `80` per request. Valid range: `20` to `500`.
+</ParamField>
+
+<ParamField body="n_generations" type="number" default="50" placeholder="10–200">
+  Number of GA generations to evolve. Capped internally at `40` per request. Valid range: `10` to `200`.
+</ParamField>
+
+<ParamField body="environment" type="object">
+  Environmental parameters that define the growing conditions. All fields have sensible defaults and can be omitted for a quick run.
+
+  <Expandable title="EnvironmentParams fields">
+    <ParamField body="incident_par" type="number" default="1800.0">
+      Incident photosynthetically active radiation at canopy top in μmol/m²/s. Must be `≥ 0`.
+    </ParamField>
+
+    <ParamField body="solar_elevation_deg" type="number" default="45.0" placeholder="0–90">
+      Solar elevation angle in degrees. Valid range: `0` to `90`.
+    </ParamField>
+
+    <ParamField body="soil_n" type="number" default="200.0">
+      Soil nitrogen content in mg/kg. Must be `≥ 0`.
+    </ParamField>
+
+    <ParamField body="soil_p" type="number" default="25.0">
+      Soil phosphorus content in mg/kg. Must be `≥ 0`.
+    </ParamField>
+
+    <ParamField body="soil_k" type="number" default="150.0">
+      Soil potassium content in mg/kg. Must be `≥ 0`.
+    </ParamField>
+
+    <ParamField body="vwc" type="number" default="0.3" placeholder="0.0–0.6">
+      Volumetric water content in cm³/cm³. Valid range: `0.0` to `0.6`.
+    </ParamField>
+
+    <ParamField body="gdd_available" type="number" default="3000.0">
+      Total growing degree days available for the season. Must be `≥ 0`.
+    </ParamField>
+
+    <ParamField body="soil_type" type="string" default="laterite">
+      Soil type string used for crop compatibility filtering. Accepted values: `laterite`, `alluvial`, `red`, or `black`.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField body="constraints" type="object">
+  Hard constraints the optimizer must satisfy.
+
+  <Expandable title="OptimizationConstraints fields">
+    <ParamField body="min_ler" type="number" default="0.0" placeholder="0.0–3.0">
+      Minimum acceptable Land Equivalent Ratio. Configurations below this threshold are excluded from the Pareto front. Valid range: `0.0` to `3.0`.
+    </ParamField>
+
+    <ParamField body="budget_limit_inr" type="number">
+      Maximum establishment budget in INR per hectare. Configurations exceeding this cost are discarded. Omit to impose no budget constraint.
+    </ParamField>
+
+    <ParamField body="required_layers" type="string[]">
+      List of strata layers that must have a crop assigned in every returned solution (e.g., `["canopy", "middle"]`).
+    </ParamField>
+
+    <ParamField body="excluded_crops" type="string[]">
+      Crop names to exclude from all candidate configurations (e.g., `["teak"]`).
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField body="fixed_crops" type="object">
+  Pre-selected crops for specific layers that the optimizer must keep in every solution. Keys are layer names; values are crop names (e.g., `{"canopy": "coconut"}`).
+</ParamField>
+
+### Response
+
+<ResponseField name="optimization_id" type="string" required>
+  UUID for this optimization run.
+</ResponseField>
+
+<ResponseField name="farm_id" type="string" required>
+  Echo of the `farm_id` field from the request.
+</ResponseField>
+
+<ResponseField name="timestamp" type="string" required>
+  ISO 8601 UTC timestamp of optimization completion.
+</ResponseField>
+
+<ResponseField name="acres" type="number" required>
+  Farm size used for the optimization.
+</ResponseField>
+
+<ResponseField name="soil_type" type="string" required>
+  Soil type used for the optimization run.
+</ResponseField>
+
+<ResponseField name="pareto_front_size" type="number" required>
+  Total number of Pareto-optimal solutions discovered before truncation to `n_recommendations`.
+</ResponseField>
+
+<ResponseField name="recommendations" type="object[]" required>
+  Ranked list of strata configuration recommendations, sorted by LER descending.
+
+  <Expandable title="StrataRecommendation fields">
+    <ResponseField name="rank" type="number" required>
+      Ranking position (`1` = best LER).
+    </ResponseField>
+
+    <ResponseField name="canopy" type="object" required>
+      Canopy layer recommendation.
+
+      <Expandable title="CropRecommendation fields">
+        <ResponseField name="crop" type="string">
+          Recommended crop species name. `null` if the optimizer left this layer empty.
+        </ResponseField>
+        <ResponseField name="spacing_m" type="number" required>
+          Recommended row spacing in metres.
+        </ResponseField>
+        <ResponseField name="plants_per_hectare" type="number" required>
+          Estimated plant count per hectare at the recommended spacing.
+        </ResponseField>
+        <ResponseField name="expected_yield_t_ha" type="number" required>
+          Expected yield for this layer in tonnes per hectare.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+
+    <ResponseField name="middle" type="object" required>
+      Middle layer recommendation. Same structure as `canopy`.
+    </ResponseField>
+
+    <ResponseField name="understory" type="object" required>
+      Understory layer recommendation. Same structure as `canopy`.
+    </ResponseField>
+
+    <ResponseField name="metrics" type="object" required>
+      Performance metrics for this configuration.
+
+      <Expandable title="OptimizationMetrics fields">
+        <ResponseField name="total_yield_t_ha" type="number" required>
+          Total system yield across all layers in tonnes per hectare.
+        </ResponseField>
+        <ResponseField name="ler" type="number" required>
+          Land Equivalent Ratio. Values above `1.0` confirm an intercropping advantage over equivalent monocrops.
+        </ResponseField>
+        <ResponseField name="competition_index" type="number" required>
+          Root and light competition index. Lower values indicate less inter-crop resource conflict.
+        </ResponseField>
+        <ResponseField name="light_efficiency" type="number" required>
+          Average light interception efficiency across strata layers.
+        </ResponseField>
+        <ResponseField name="net_profit_inr_ha" type="number" required>
+          Net annual profit in INR per hectare after subtracting establishment and maintenance costs.
+        </ResponseField>
+        <ResponseField name="establishment_cost_inr_ha" type="number" required>
+          Total establishment cost in INR per hectare (saplings, labour, inputs).
+        </ResponseField>
+        <ResponseField name="annual_revenue_inr_ha" type="number" required>
+          Estimated gross annual revenue in INR per hectare.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+
+    <ResponseField name="synergy_notes" type="string[]" required>
+      Notes about beneficial crop interactions in this configuration (e.g., nitrogen fixation, shade complementarity).
+    </ResponseField>
+
+    <ResponseField name="warnings" type="string[]" required>
+      Potential agronomic issues or constraint violations to review before applying this configuration.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="optimization_stats" type="object" required>
+  Statistics from the GA run, including `generations_run` (number of generations actually completed).
+</ResponseField>
+
+<ResponseField name="natural_language_summary" type="string" required>
+  Human-readable summary of the top recommendation and the optimization outcome.
+</ResponseField>
+
+### Examples
+
+<CodeGroup>
+
+```bash cURL
+curl --request POST \
+  --url https://api.multisow.app/ml/optimize/full \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "farm_id": "farm-wayanad-001",
+    "acres": 3.5,
+    "optimization_goal": "maximize_profit",
+    "n_recommendations": 3,
+    "population_size": 100,
+    "n_generations": 50,
+    "environment": {
+      "soil_type": "laterite",
+      "soil_n": 210,
+      "soil_p": 28,
+      "soil_k": 160,
+      "vwc": 0.31,
+      "gdd_available": 3100,
+      "solar_elevation_deg": 58,
+      "incident_par": 1800
+    },
+    "constraints": {
+      "min_ler": 1.2,
+      "budget_limit_inr": 250000
+    }
+  }'
+```
+
+```python Python
+import requests
+
+response = requests.post(
+    "https://api.multisow.app/ml/optimize/full",
+    json={
+        "farm_id": "farm-wayanad-001",
+        "acres": 3.5,
+        "optimization_goal": "maximize_profit",
+        "n_recommendations": 3,
+        "population_size": 100,
+        "n_generations": 50,
+        "environment": {
+            "soil_type": "laterite",
+            "soil_n": 210,
+            "soil_p": 28,
+            "soil_k": 160,
+            "vwc": 0.31,
+            "gdd_available": 3100,
+            "solar_elevation_deg": 58,
+            "incident_par": 1800,
+        },
+        "constraints": {
+            "min_ler": 1.2,
+            "budget_limit_inr": 250000,
+        },
+    },
+)
+data = response.json()
+for rec in data["recommendations"]:
+    print(f"Rank {rec['rank']}: LER={rec['metrics']['ler']}, "
+          f"profit={rec['metrics']['net_profit_inr_ha']:,.0f} INR/ha")
+```
+
+</CodeGroup>
+
+<ResponseExample>
+
+```json 200
+{
+  "optimization_id": "c72d4a8e-1b30-4f9c-a5e2-9d7f3b6c2e18",
+  "farm_id": "farm-wayanad-001",
+  "timestamp": "2026-04-26T09:12:44.831Z",
+  "acres": 3.5,
+  "soil_type": "laterite",
+  "pareto_front_size": 24,
+  "optimization_stats": { "generations_run": 40 },
+  "natural_language_summary": "Top recommendation: coconut (canopy) + banana (middle) + ginger (understory). LER 1.89, net profit ₹1,82,400/ha.",
+  "recommendations": [
+    {
+      "rank": 1,
+      "canopy": {
+        "crop": "coconut",
+        "spacing_m": 7.5,
+        "plants_per_hectare": 178,
+        "expected_yield_t_ha": 6.1
+      },
+      "middle": {
+        "crop": "banana",
+        "spacing_m": 3.0,
+        "plants_per_hectare": 1111,
+        "expected_yield_t_ha": 14.3
+      },
+      "understory": {
+        "crop": "ginger",
+        "spacing_m": 0.5,
+        "plants_per_hectare": 40000,
+        "expected_yield_t_ha": 8.7
+      },
+      "metrics": {
+        "total_yield_t_ha": 29.1,
+        "ler": 1.89,
+        "competition_index": 0.21,
+        "light_efficiency": 0.84,
+        "net_profit_inr_ha": 182400,
+        "establishment_cost_inr_ha": 95000,
+        "annual_revenue_inr_ha": 277400
+      },
+      "synergy_notes": [
+        "Coconut fronds provide regulated shade for banana midstory.",
+        "Ginger benefits from organic matter shed by both upper layers."
+      ],
+      "warnings": []
+    }
+  ]
+}
+```
+
+</ResponseExample>
+
+---
+
+## POST /ml/optimize/quick
+
+Run a fast rule-based heuristic that returns crop recommendations without invoking the genetic algorithm. Response times are consistently under one second, making this endpoint suitable for mobile clients, real-time UI previews, and situations where GA runtime is not acceptable.
+
+### Request body
+
+<ParamField body="soil_type" type="string" default="laterite">
+  Soil type for heuristic crop matching. Accepted values: `laterite`, `alluvial`, `red`, or `black`.
+</ParamField>
+
+<ParamField body="acres" type="number" default="2.0" placeholder="0.1–100">
+  Farm size in acres. Valid range: `0.1` to `100`.
+</ParamField>
+
+<ParamField body="budget_inr" type="number">
+  Optional budget constraint in INR. When provided, recommendations are filtered to configurations within this establishment cost.
+</ParamField>
+
+<ParamField body="preferred_canopy" type="string">
+  Optional preferred canopy crop to anchor the recommendation (e.g., `coconut`). When provided, the heuristic builds compatible mid and understory layers around this choice.
+</ParamField>
+
+<ParamField body="n_recommendations" type="number" default="3" placeholder="1–10">
+  Number of recommendations to return. Valid range: `1` to `10`.
+</ParamField>
+
+### Response
+
+<ResponseField name="recommendations" type="object[]" required>
+  List of quick recommendation objects. Each object contains a `canopy`, `middle`, and `understory` crop suggestion with spacing, plants per hectare, and expected yield, plus a `metrics` block (same structure as the full optimizer's `OptimizationMetrics`).
+</ResponseField>
+
+<ResponseField name="execution_time_ms" type="number" required>
+  Wall-clock time the heuristic took to complete, in milliseconds. Typical values are under `50 ms`.
+</ResponseField>
+
+### Examples
+
+<CodeGroup>
+
+```bash cURL
+curl --request POST \
+  --url https://api.multisow.app/ml/optimize/quick \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "soil_type": "laterite",
+    "acres": 2.0,
+    "budget_inr": 150000,
+    "preferred_canopy": "coconut",
+    "n_recommendations": 3
+  }'
+```
+
+```python Python
+import requests
+
+response = requests.post(
+    "https://api.multisow.app/ml/optimize/quick",
+    json={
+        "soil_type": "laterite",
+        "acres": 2.0,
+        "budget_inr": 150000,
+        "preferred_canopy": "coconut",
+        "n_recommendations": 3,
+    },
+)
+data = response.json()
+print(f"Completed in {data['execution_time_ms']:.1f} ms")
+for rec in data["recommendations"]:
+    print(rec)
+```
+
+</CodeGroup>
+
+<ResponseExample>
+
+```json 200
+{
+  "execution_time_ms": 12.4,
+  "recommendations": [
+    {
+      "canopy": { "crop": "coconut", "spacing_m": 7.5, "plants_per_hectare": 178, "expected_yield_t_ha": 5.8 },
+      "middle": { "crop": "banana", "spacing_m": 3.0, "plants_per_hectare": 1111, "expected_yield_t_ha": 13.5 },
+      "understory": { "crop": "ginger", "spacing_m": 0.5, "plants_per_hectare": 40000, "expected_yield_t_ha": 8.2 },
+      "metrics": {
+        "total_yield_t_ha": 27.5,
+        "ler": 1.76,
+        "competition_index": 0.24,
+        "light_efficiency": 0.81,
+        "net_profit_inr_ha": 164000,
+        "establishment_cost_inr_ha": 88000,
+        "annual_revenue_inr_ha": 252000
+      }
+    }
+  ]
+}
+```
+
+</ResponseExample>

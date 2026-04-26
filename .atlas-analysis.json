@@ -1,0 +1,116 @@
+{
+  "projectType": "saas",
+  "projectName": "MultiSow",
+  "projectDescription": "An AI-enhanced platform for designing, optimizing, and managing stratified intercropping systems with a 3D farm designer, FOHEM ML yield prediction, and NLP-powered advisory tools.",
+  "theme": "palm",
+  "primaryColor": "#94cb04",
+  "lightColor": "#545454",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "installation"
+            ]
+          },
+          {
+            "group": "Core Features",
+            "pages": [
+              "features/farm-designer",
+              "features/strata-models",
+              "features/dashboard",
+              "features/crops-database"
+            ]
+          },
+          {
+            "group": "AI & ML",
+            "pages": [
+              "ai-ml/fohem-overview",
+              "ai-ml/yield-prediction",
+              "ai-ml/optimizer",
+              "ai-ml/explainability",
+              "ai-ml/nlp-advisor"
+            ]
+          },
+          {
+            "group": "Deployment",
+            "pages": [
+              "deployment/environment",
+              "deployment/docker",
+              "deployment/production"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "api/overview",
+              "api/authentication"
+            ]
+          },
+          {
+            "group": "Endpoints",
+            "pages": [
+              "api/crops",
+              "api/plots",
+              "api/ai-planning",
+              "api/nlp",
+              "api/ml-predict",
+              "api/ml-optimize",
+              "api/data-ingest"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Interactive 3D farm designer with multi-tier stratified intercropping layout tools",
+    "FOHEM (Fuzzy-Optimized Hybrid Ensemble Model) ML pipeline for per-layer yield prediction",
+    "Genetic algorithm optimizer for multi-objective crop arrangement optimization",
+    "NLP advisor powered by Claude 4.5 for natural-language farm planning and soil card parsing",
+    "SHAP/LIME explainability for auditable ML predictions",
+    "6 pre-built regional preset models (Wayanad, Karnataka, Tamil Nadu, etc.)",
+    "Real-time metrics dashboard (LER, water savings, carbon sequestration, ROI)",
+    "Full Docker Compose stack with PostgreSQL, InfluxDB, Redis, and MLflow"
+  ],
+  "publicApiSurface": [
+    "POST /api/ai/plan",
+    "POST /api/ai/analyze",
+    "GET /api/crops/",
+    "POST /api/crops/",
+    "GET /api/plots/{plot_id}",
+    "POST /api/plots/",
+    "POST /api/plots/{plot_id}/crops",
+    "GET /api/plots/{plot_id}/analyze",
+    "POST /api/nlp/ask",
+    "POST /api/nlp/chat",
+    "POST /api/nlp/extract-parameters",
+    "POST /api/nlp/parse-soil-card",
+    "POST /api/nlp/explain-prediction",
+    "POST /api/nlp/planting-advice",
+    "POST /ml/predict",
+    "GET /ml/explain/{prediction_id}",
+    "GET /ml/explain/{prediction_id}/lime",
+    "POST /ml/train/bootstrap",
+    "POST /ml/train/incremental",
+    "POST /ml/optimize/full",
+    "POST /ml/optimize/quick",
+    "POST /ml/data/ingest/sensor",
+    "POST /ml/data/ingest/manual",
+    "POST /ml/data/ingest/climate",
+    "GET /ml/data/health/{farm_id}",
+    "GET /health",
+    "GET /presets"
+  ]
+}

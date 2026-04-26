@@ -1,0 +1,110 @@
+---
+title: "Crops database: filter, compatibility, and ML recommender"
+description: "Search MultiSow's crop library by layer or name, view agronomic stats, check compatibility scores, get ML soil recommendations, and extend results with AI."
+---
+
+The crops database at `/crops` gives you a searchable view of every species in MultiSow's crop library, along with agronomic statistics, compatibility scores, an ML-based soil-driven recommender, and an AI extension that suggests crops beyond the training dataset. A live market price ticker scrolls across the top of the page.
+
+## Browsing the crop library
+
+The library loads automatically when the page opens, fetching the full crop list and agronomic stats from the backend. Each crop is shown as a card displaying its name, current market price (in ₹/unit, sourced from live market data), and a row of agronomic stat badges.
+
+Stat badges show the following values for each crop:
+
+| Badge | Description |
+|---|---|
+| N | Nitrogen requirement (ppm) |
+| P | Phosphorus requirement (ppm) |
+| K | Potassium requirement (ppm) |
+| temp | Optimal temperature (°C) |
+| hum | Optimal humidity (%) |
+| pH | Preferred soil pH |
+| rain | Rainfall requirement (mm) |
+
+<Note>
+The library requires the backend to be running. If the page shows "Failed to load crop library", check that the FastAPI service is accessible.
+</Note>
+
+## Filtering crops
+
+Two controls sit above the crop grid:
+
+- **Search field** — type any part of a crop name to filter the grid in real time
+- **Layer dropdown** — select Canopy, Midstory, Understory, or Groundcover to show only the crops assigned to that intercropping layer; a colored pill badge confirms the active layer and shows how many crops it contains
+
+Both filters work together: you can search within a layer filter, and the grid shows the intersection of both conditions.
+
+<Tip>
+Use the layer filter before adding crops in the designer. Filtering by "Canopy" shows you exactly which species are appropriate for the top layer of your system.
+</Tip>
+
+## Checking crop compatibility
+
+Click any crop card to select it and load its compatible partners. The card highlights with a green border, and a **Top Compatible Crops** panel appears below the grid.
+
+<Steps>
+  <Step title="Select a crop">
+    Click a crop card. The panel fetches compatibility data from `/api/crops-v2/{name}/compatible`.
+  </Step>
+  <Step title="Review compatible partners">
+    Each compatible crop appears as a card showing its name, a numerical compatibility score (0–1, higher is better), and stat badges for nitrogen, temperature, and humidity. A score above 0.7 indicates strong agronomic compatibility.
+  </Step>
+  <Step title="Extend with AI">
+    Click **Extend with AI (Beyond Dataset)** to ask Claude for additional compatible species that are not in the training dataset. The AI suggestions panel shows each crop name and the reason it pairs well with your selection.
+  </Step>
+  <Step title="Deselect">
+    Click the same crop card again to close the compatibility panel.
+  </Step>
+</Steps>
+
+## ML crop recommender
+
+The **ML Crop Recommender** section below the library uses a dataset-trained model to suggest the best crop for your specific soil and climate conditions. Enter values for seven input parameters, then click **Recommend**.
+
+<AccordionGroup>
+  <Accordion title="Input parameters">
+    | Field | Unit | Default | Range |
+    |---|---|---|---|
+    | Nitrogen (N) | ppm | 50 | 0–200 |
+    | Phosphorus (P) | ppm | 40 | 0–150 |
+    | Potassium (K) | ppm | 50 | 0–250 |
+    | Temperature | °C | 23 | 0–50 |
+    | Humidity | % | 80 | 0–100 |
+    | pH | — | 6.5 | 0–14 |
+    | Rainfall | mm | 180 | 0–500 |
+  </Accordion>
+  <Accordion title="Layer mode">
+    Enable **Filter by intercropping layer** to narrow recommendations to crops that belong to a specific strata layer. A layer selector appears when this checkbox is active, letting you choose Canopy, Midstory, Understory, or Groundcover. The backend uses a different endpoint (`/api/crops-v2/recommend-for-layer`) that returns a ranked list of crops for that layer rather than a single top recommendation.
+  </Accordion>
+</AccordionGroup>
+
+### Standard recommendation results
+
+In standard mode (layer filter off), the recommender returns a single **recommended crop** with a **confidence percentage**. Below the primary result, a list of **compatible intercropping partners** appears, each showing a compatibility score. These partners are drawn from the same dataset and represent crops that pair well with the primary recommendation under similar soil and climate conditions.
+
+### Layer-mode recommendation results
+
+In layer mode, the result shows the selected layer name and a ranked list of crops with their individual scores. Each crop name is displayed alongside its score in parentheses.
+
+After either result type appears, you can click **Extend with AI** to ask Claude for additional crops not covered by the training data.
+
+## AI suggestions panel
+
+The AI suggestions panel appears when you click **Extend with AI** from the compatibility panel or the recommender results. It calls `/api/crops-v2/ai-extend` and displays:
+
+- **Source** — whether the response came from Claude (`anthropic`) or the fallback rule-based system
+- **Based on** — the list of crops that were used as context for the request
+- A grid of AI-suggested crops, each with a name and a short reason explaining the pairing rationale
+
+<Warning>
+AI suggestions are outside the training dataset and have not been validated against the same agronomic models as library crops. Treat them as exploratory starting points rather than confirmed recommendations.
+</Warning>
+
+## Connecting database results to the designer
+
+The crops database does not have a direct "add to designer" button. To use a recommended crop in your farm layout:
+
+1. Note the crop name and its assigned layer (visible in the library filter or from your knowledge of the species)
+2. Navigate to the Farm Designer at `/designer`
+3. Locate the appropriate layer card in the layer stack
+4. Click **+** and select the crop from the species picker

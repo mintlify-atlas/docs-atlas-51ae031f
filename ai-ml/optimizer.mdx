@@ -1,0 +1,174 @@
+---
+title: "Strata optimizer: reading and applying Pareto results"
+description: "Run the NSGA-II genetic algorithm or quick heuristic at /optimize, read Pareto-front solutions by LER and profit, and apply the best layout to your farm."
+keywords: ["optimizer", "genetic algorithm", "NSGA-II", "Pareto front", "multi-objective", "LER", "crop arrangement", "strata optimizer"]
+---
+
+The `/optimize` page gives you two routes to a better crop arrangement: a full NSGA-II genetic algorithm that searches the multi-objective Pareto front over up to 40 generations, and a fast heuristic that returns a rule-based recommendation in under a second. Both paths produce the same ranked result cards, each showing per-layer crop assignments, spacing, plants per hectare, and economic metrics that you can apply to the 3D designer in one click.
+
+## How the optimizer works
+
+The optimizer solves a simultaneous four-objective problem:
+
+1. Maximise total yield across all layers
+2. Maximise net profit per hectare
+3. Minimise inter-layer competition index
+4. Minimise establishment cost
+
+The NSGA-II algorithm maintains a population of `StrataConfiguration` individuals — each specifying a canopy crop, middle crop, understory crop, and the three row spacings — and evolves them across generations using non-dominated sorting and crowding distance to preserve diversity on the Pareto front. The full run uses a population of 80 and up to 40 generations. The quick mode bypasses the GA entirely and applies heuristic rules from the `CROP_DATABASE` to return the single highest-scoring configuration for your goal.
+
+<Note>
+  The optimizer calls `POST /ml/optimize/strata`. If the DEAP library is not installed, the endpoint falls back to a random-search approximation of the Pareto front. Result quality is lower but the API contract is identical.
+</Note>
+
+## Input form reference
+
+### Required fields
+
+| Field | Type | Description |
+| --- | --- | --- |
+| **Farm ID** | Text | Identifier used to label the optimization result. |
+| **Acres** | Number | Farm area (minimum 0.5 acres). Scales plant count estimates in each recommendation card. |
+| **Soil type** | Dropdown | Filters the crop database to species compatible with the selected soil. Options: Laterite, Black soil, Red soil, Alluvial, Sandy loam, Clay. |
+| **Budget** | Number (₹ thousands) | Sets the feasibility threshold. Configurations whose establishment cost exceeds budget are penalised in scoring. |
+| **Goal** | Dropdown | Adjusts the objective weights. See the goals table below. |
+
+### Goal selector
+
+| Goal | What it prioritises |
+| --- | --- |
+| **Maximize Profit** | Weights the net profit objective 1.2×, yield 0.6×. Best for commercial farms. |
+| **Maximize Yield** | Weights the yield objective 1.2×, profit 0.6×. Best for food security or contract farming. |
+| **Minimize Risk** | Weights low competition index and budget feasibility. Best for first-time intercropping farms. |
+
+### Optimization buttons
+
+| Button | Mode | Speed | API endpoint |
+| --- | --- | --- | --- |
+| **Run Full Optimizer** | NSGA-II genetic algorithm, 80 individuals, 40 generations | 10–30 seconds | `POST /ml/optimize/strata` with full GA settings |
+| **Quick Recommendation** | Heuristic rule-based scoring | < 1 second | `POST /ml/optimize/strata` with population 1, generations 1 |
+
+<Tip>
+  Use Quick Recommendation first to confirm your inputs produce a sensible result, then run the full optimizer for a final decision. The heuristic result often appears in the full Pareto front too, ranked among the top five.
+</Tip>
+
+## Reading the results
+
+After a run completes, the result area shows a header block and up to three ranked recommendation cards.
+
+### Result header
+
+| Element | Description |
+| --- | --- |
+| Optimization ID | UUID for this run. |
+| Pareto front size | Number of non-dominated solutions found. A larger front means more diversity in the trade-off space. Full GA typically returns 8–10 solutions; quick mode returns 1. |
+| Execution time | Wall-clock seconds for the GA run, including feature evaluation. |
+| Natural language summary | One-sentence summary of the best configuration: dominant stress factor, expected LER range, and budget fit. |
+
+### Recommendation cards
+
+The top three Pareto-front solutions are shown as ranked cards. Card #1 carries a trophy icon and is the solution the optimizer considers best for your selected goal.
+
+<AccordionGroup>
+  <Accordion title="Per-layer crop assignments">
+    Each card shows three layer rows — canopy, middle, and understory. For each layer:
+
+    | Column | Description |
+    | --- | --- |
+    | Crop name | Species selected from `CROP_DATABASE` for this layer |
+    | Spacing (m) | Recommended row and plant spacing in metres |
+    | Plants per hectare | Computed from spacing; scales with your acreage input |
+    | Expected yield (t/ha) | Per-layer yield estimate, divided evenly across layers in the current implementation |
+
+    The vertical climber (fourth tier) is not yet optimized directly but is shown as a suggestion based on the canopy crop selected.
+  </Accordion>
+  <Accordion title="Metrics badges">
+    Each card displays six metric badges that let you compare solutions at a glance:
+
+    | Badge | Definition |
+    | --- | --- |
+    | Total yield | Sum of all layer yields in t/ha |
+    | LER | Land Equivalent Ratio — values above 1.5 indicate strong intercropping benefit |
+    | Competition index | 0–1 aggregate inter-layer competition score; lower is better |
+    | Light efficiency | Fraction of incident PAR captured across all layers |
+    | Net profit (₹/ha) | Revenue from all layers minus establishment cost, annualised |
+    | Establishment cost (₹/ha) | One-time planting and infrastructure cost |
+  </Accordion>
+  <Accordion title="Synergy and warning notes">
+    Below the metric badges, the card shows:
+
+    - **Synergy notes** (green badges) — beneficial interactions such as nitrogen fixation by a groundnut understory, or pepper vines on coconut stems producing zero additional canopy cost
+    - **Warning notes** (red badges) — potential issues such as high root overlap between the canopy and belowground layers, or a canopy spacing too narrow for the selected middle-tier species
+
+    Expanding a card with the **ChevronDown** button reveals the full metrics table including annual revenue per hectare and light efficiency breakdown by layer.
+  </Accordion>
+</AccordionGroup>
+
+## Applying a result to the designer
+
+Each recommendation card has an **Apply to Designer** button. Clicking it:
+
+1. Serialises the crop assignments and spacings into an `apply_payload` JSON object compatible with the designer's `pendingModel` format
+2. Navigates to `/designer` with the payload in router state
+3. The designer loads the configuration as a new preset, pre-populating all four layer species and spacing values in the sidebar
+
+<Steps>
+  <Step title="Choose a card">
+    Review the LER, profit, and competition index across the three ranked cards. Select the card that best matches your goal priority and budget.
+  </Step>
+  <Step title="Click Apply to Designer">
+    The button serialises the configuration and navigates you to `/designer`. The sidebar will show the applied preset name and all four layer species will be pre-selected.
+  </Step>
+  <Step title="Verify in the designer">
+    Use the Metrics tab in the designer sidebar to confirm LER and resource metrics reflect the applied configuration. Make manual adjustments to spacing or species using the drawing tools if needed.
+  </Step>
+  <Step title="Run yield prediction">
+    After adjusting the layout, navigate to `/predict`, load the Wayanad Classic or Karnataka Spice preset that matches your optimized configuration, and run a prediction to validate the expected yield with FOHEM.
+  </Step>
+</Steps>
+
+## Full optimizer vs quick recommendation
+
+<Tabs>
+  <Tab title="Full optimizer (GA)">
+    **Best for**: final planting decisions, comparing trade-offs between profit and yield, exploring unconventional crop combinations.
+
+    The full GA evaluates up to 3,200 configurations (80 population × 40 generations) across all four objectives simultaneously. The resulting Pareto front represents configurations where improving one objective necessarily worsens another — there is no single "best" solution, only trade-offs. The three ranked cards represent three different positions on that front.
+
+    **Expected runtime**: 10–30 seconds depending on server load. A progress bar is shown while the background job runs.
+
+    **When to use quick mode instead**: initial exploration, mobile networks, or when you already know your goal priority and want a single confident recommendation.
+  </Tab>
+  <Tab title="Quick recommendation">
+    **Best for**: fast sanity checks, low-latency mobile use, situations where you know your goal and just want a starting point.
+
+    The quick mode applies a scoring function directly to the crop database without running genetic selection. It evaluates profit, yield, and risk scores for all valid crop combinations for your soil type, penalises configurations over budget, and returns the highest scorer in under a second.
+
+    The result is a single card (Pareto front size = 1) with the same format as the GA output. Use it to verify your input parameters are sensible before committing to a full GA run.
+  </Tab>
+</Tabs>
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Pareto front size is 1 even with the full optimizer">
+    This occurs when DEAP is not installed. The endpoint falls back to random search, which may converge on a single solution. Install DEAP (`pip install deap`) and restart the backend to enable the full NSGA-II search.
+  </Accordion>
+  <Accordion title="All three cards show the same crop combination">
+    If the budget is very low or the soil type has few compatible crops, the optimizer may return near-identical solutions on a narrow Pareto front. Increase the budget, try a different soil type, or run the quick mode to see the highest-scoring single option.
+  </Accordion>
+  <Accordion title="Apply to Designer button has no effect">
+    The designer must be running on the same origin. If you are accessing the docs site while the app is not running locally, the navigation will fail silently. Start the frontend with `npm run dev` and navigate to `/designer` directly.
+  </Accordion>
+</AccordionGroup>
+
+## What's next
+
+<CardGroup cols={2}>
+  <Card title="Yield prediction" icon="chart-line" href="/ai-ml/yield-prediction">
+    Validate an optimized configuration by running it through the FOHEM prediction engine.
+  </Card>
+  <Card title="Explainability" icon="magnifying-glass" href="/ai-ml/explainability">
+    Understand why the optimizer ranked one configuration above another by examining SHAP contributions.
+  </Card>
+</CardGroup>

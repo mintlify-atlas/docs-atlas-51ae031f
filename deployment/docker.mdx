@@ -1,0 +1,214 @@
+---
+title: "Docker Compose deployment for MultiSow"
+description: "Start the full MultiSow stack with a single command using Docker Compose. Covers all seven services, exposed ports, persistent volumes, and the training profile."
+keywords: ["docker", "docker compose", "deployment", "containers", "services", "postgres", "influxdb", "redis", "mlflow"]
+---
+
+MultiSow ships a `docker-compose.yml` that starts the complete platform — FastAPI backend, Next.js frontend, PostgreSQL, InfluxDB, Redis, MLflow, and the `arq` background worker — with a single command. This is the recommended way to run MultiSow in both local and server environments.
+
+## Prerequisites
+
+- Docker Engine 24+ and Docker Compose v2
+- At least 4 GB of free RAM (8 GB recommended with MLflow enabled)
+- Ports 3001, 8001, 5432, 8086, 6379, and 5000 available on the host
+
+## Starting the stack
+
+<Steps>
+  <Step title="Copy and configure the environment file">
+    ```bash
+    cp .env.example .env
+    ```
+
+    Open `.env` and set at minimum:
+
+    - `INFLUXDB_TOKEN` — replace `multisow-dev-token` with a strong random string
+    - `ANTHROPIC_API_KEY` — your Claude API key (optional; NLP falls back to rule-based responses without it)
+
+    All other variables have defaults that work with the Compose network.
+  </Step>
+  <Step title="Build and start all services">
+    ```bash
+    docker compose up -d --build
+    ```
+
+    The first build downloads base images and installs Python and Node dependencies. Subsequent starts reuse cached layers and are much faster.
+  </Step>
+  <Step title="Verify the stack is healthy">
+    ```bash
+    docker compose ps
+    ```
+
+    All services except `train` should show `running (healthy)` or `running`. The `web` service health check polls `/health` every 30 seconds, so it may show `starting` for up to 90 seconds on first boot.
+  </Step>
+  <Step title="Open the application">
+    Navigate to `http://localhost:3001` in your browser. The API documentation is available at `http://localhost:8001/docs`.
+  </Step>
+</Steps>
+
+## Services
+
+### web — FastAPI backend
+
+The `web` service runs the FastAPI backend using [Granian](https://github.com/emmett-framework/granian) on port **8001**.
+
+```yaml
+ports:
+  - "8001:8001"
+```
+
+It depends on `influxdb`, `redis`, and `postgres` all passing their health checks before it starts. The service mounts `./backend` and `./multisow` as live volumes, so Python changes are reflected without a full rebuild. Model files and feature store data are persisted in the `app-data` named volume.
+
+**Key environment variables set by Compose:**
+
+| Variable | Value |
+|---|---|
+| `MULTISOW_DATABASE_URL` | `postgresql+asyncpg://multisow:multisow-pass@postgres:5432/multisow_db` |
+| `MULTISOW_INFLUXDB_URL` | `http://influxdb:8086` |
+| `MULTISOW_REDIS_URL` | `redis://redis:6379/0` |
+| `MULTISOW_MLFLOW_TRACKING_URI` | `http://mlflow:5000` |
+| `MULTISOW_ENVIRONMENT` | `production` |
+| `CORS_ORIGINS` | `http://localhost:3001,http://frontend:3001` |
+
+<Note>
+`ANTHROPIC_API_KEY` is passed through from your `.env` file and defaults to empty if not set. Without it, NLP advisor endpoints return rule-based fallback responses.
+</Note>
+
+### frontend — Next.js
+
+The `frontend` service serves the Next.js application on port **3001**. It starts only after the `web` service passes its health check.
+
+```yaml
+ports:
+  - "3001:3001"
+```
+
+The service passes `BACKEND_URL=http://web:8001` (server-side) and `NEXT_PUBLIC_API_URL=http://localhost:8001` (client-side). Changing `NEXT_PUBLIC_API_URL` in `.env` has no effect at runtime — it must be set as a build argument because Next.js embeds public variables at build time.
+
+### postgres — PostgreSQL 17
+
+Stores all relational data: crops, plots, strata, user records.
+
+```yaml
+image: postgres:17-alpine
+ports:
+  - "5432:5432"
+```
+
+| Setting | Value |
+|---|---|
+| Database | `multisow_db` |
+| User | `multisow` |
+| Password | `multisow-pass` |
+
+Data is persisted in the `postgres-data` named volume. The health check runs `pg_isready -U multisow -d multisow_db` every 10 seconds.
+
+<Warning>
+The default password `multisow-pass` is intentionally weak. Change it in `docker-compose.yml` and update `MULTISOW_DATABASE_URL` accordingly before exposing PostgreSQL to any network.
+</Warning>
+
+### influxdb — InfluxDB 2.7
+
+Stores IoT sensor time-series measurements ingested by the FOHEM pipeline.
+
+```yaml
+image: influxdb:2.7
+ports:
+  - "8086:8086"
+```
+
+The container initialises itself automatically on first start using these settings:
+
+| Setting | Value |
+|---|---|
+| Organisation | `multisow` |
+| Bucket | `sensor_data` |
+| Admin user | `admin` |
+| Admin token | Value of `INFLUXDB_TOKEN` env var |
+
+Data is persisted in `influxdb-data`. The health check runs `influx ping` every 10 seconds.
+
+### redis — Redis 7
+
+Redis acts as the broker and result backend for the `arq` worker queue.
+
+```yaml
+image: redis:7-alpine
+ports:
+  - "6379:6379"
+```
+
+Data is persisted in `redis-data`. Redis has no built-in health check in this Compose file, so dependent services (`web`, `arq_worker`) wait only for the container to start.
+
+### mlflow — MLflow 2.10.0
+
+Tracks ML experiments, parameters, metrics, and model artifacts.
+
+```yaml
+image: ghcr.io/mlflow/mlflow:v2.10.0
+ports:
+  - "5000:5000"
+```
+
+The tracking server starts with a SQLite backend store at `/mlflow/mlflow.db` and artifact root at `/mlflow/artifacts`. Both are persisted in the `mlflow-data` volume. Access the MLflow UI at `http://localhost:5000`.
+
+<Tip>
+MLflow is optional. If you don't need experiment tracking, remove the `mlflow` service from `docker-compose.yml` and unset `MULTISOW_MLFLOW_TRACKING_URI`. The backend will log experiments to the local filesystem instead.
+</Tip>
+
+### arq_worker — background worker
+
+The `arq_worker` service runs the `arq` background task queue, handling async ML training jobs and other long-running tasks.
+
+```yaml
+command: arq backend.worker.WorkerSettings
+```
+
+It uses the same `Dockerfile.ml` image as the `web` service and shares the `app-data` volume. It depends on `redis` (started) and `postgres` (healthy).
+
+## Volumes
+
+All persistent data lives in Docker named volumes, not bind mounts, so it survives container restarts and rebuilds.
+
+| Volume | Used by | Contents |
+|---|---|---|
+| `app-data` | `web`, `arq_worker`, `train` | Model checkpoints, feature store, MLflow local artifacts |
+| `postgres-data` | `postgres` | PostgreSQL data directory |
+| `influxdb-data` | `influxdb` | InfluxDB database files |
+| `redis-data` | `redis` | Redis RDB persistence files |
+| `mlflow-data` | `mlflow` | SQLite tracking DB and artifacts |
+
+## Running the train profile
+
+The `train` service is a one-shot container that runs the FOHEM training pipeline against the current data. It is part of the `tools` profile and does not start with `docker compose up`.
+
+```bash
+docker compose run --rm train
+```
+
+This runs:
+
+```
+python -m multisow.ml.pipelines.train --epochs 50 --output /app/data/models
+```
+
+Trained model files are written to the `app-data` volume and are immediately available to the running `web` service. Run this after ingest to update the model without restarting the stack.
+
+## Stopping and removing the stack
+
+```bash
+# Stop all services, keep volumes
+docker compose down
+
+# Stop and remove all volumes (deletes all data)
+docker compose down -v
+```
+
+<CardGroup cols={2}>
+  <Card title="Environment variables" icon="sliders" href="/deployment/environment">
+    Full reference for every variable read by the backend, frontend, and worker services.
+  </Card>
+  <Card title="Production considerations" icon="shield-check" href="/deployment/production">
+    Health checks, CORS, HTTPS, and readiness verification for live deployments.
+  </Card>
+</CardGroup>

@@ -1,0 +1,104 @@
+---
+title: "MultiSow API authentication and access security model"
+description: "How MultiSow controls access: the REST API is open by default, NextAuth JWT sessions protect frontend pages, and NLP features require an Anthropic API key."
+---
+
+MultiSow separates concerns between the backend REST API and the Next.js frontend. The backend API does not enforce authentication on its endpoints — any HTTP client can make requests directly. Frontend pages that expose sensitive tools are protected by NextAuth, which redirects unauthenticated browser sessions to the login page. NLP features require a server-side Anthropic API key that never leaves the backend.
+
+## Backend API: open by default
+
+The FastAPI backend does not require authentication headers on any of its endpoints. You can call any endpoint — crops, plots, AI planning, NLP, ML prediction — directly with no token, session cookie, or API key on the client side.
+
+```bash
+curl http://localhost:8001/api/crops/
+```
+
+```bash
+curl -X POST http://localhost:8001/api/ai/plan \
+  -H "Content-Type: application/json" \
+  -d '{"acres": 2.5, "soil_type": "laterite", "budget_inr": 150000, "goal": "maximize_profit"}'
+```
+
+<Warning>
+Because the API is open, deploying the backend on a public network without a reverse proxy or firewall exposes all data manipulation endpoints. In production, place the backend behind a gateway that enforces authentication, or restrict access by network policy.
+</Warning>
+
+## Frontend: NextAuth JWT sessions
+
+The Next.js frontend uses [NextAuth.js](https://next-auth.js.org) with a JWT session strategy. The middleware intercepts requests to protected routes and redirects unauthenticated users to `/login` with a `callbackUrl` parameter so they return to the original destination after signing in.
+
+The following route prefixes are protected:
+
+| Route prefix | Description |
+|---|---|
+| `/dashboard/:path*` | Farm metrics dashboard and AI tool launcher |
+| `/designer/:path*` | Interactive 3D farm designer |
+| `/predict/:path*` | FOHEM yield prediction tool |
+| `/profile/:path*` | User account management |
+
+<Note>
+NextAuth protection applies to the browser experience only. It does not protect the backend API. A user who bypasses the frontend can still call backend endpoints directly.
+</Note>
+
+### How the session flow works
+
+<Steps>
+  <Step title="Unauthenticated request">
+    A browser navigates to a protected route such as `/dashboard`. The NextAuth middleware detects no valid session.
+  </Step>
+  <Step title="Redirect to login">
+    The middleware redirects to `/login?callbackUrl=/dashboard`. The login page handles credential verification.
+  </Step>
+  <Step title="JWT issued">
+    On successful login, NextAuth issues a signed JWT. The session strategy stores the user ID in the token for subsequent requests.
+  </Step>
+  <Step title="Access granted">
+    Subsequent requests to protected routes pass the middleware check and the frontend loads normally.
+  </Step>
+</Steps>
+
+## NLP endpoints: Anthropic API key
+
+The NLP router (`/api/nlp/*`) uses the Anthropic Claude 4.5 API for natural language features including farm Q&A, multi-turn chat, parameter extraction, soil card parsing, and planting advice. The key is configured server-side via an environment variable.
+
+```bash
+ANTHROPIC_API_KEY=sk-ant-...
+```
+
+**This key is never sent to the client.** It is read at startup by the backend process and used in server-side requests to Anthropic.
+
+### Fallback mode
+
+If `ANTHROPIC_API_KEY` is not set, the backend starts successfully but logs a warning:
+
+```
+ANTHROPIC_API_KEY not set — NLP endpoints will run in fallback mode.
+```
+
+In fallback mode, NLP endpoints respond with rule-based answers rather than Claude-generated responses. All other API groups (crops, plots, AI planning, ML) continue to operate normally.
+
+You can check the NLP system status at any time:
+
+```http
+GET /api/nlp/health
+```
+
+The response includes whether the API key is configured and which languages are supported.
+
+## CORS configuration
+
+The backend allows cross-origin requests from frontend origins defined in the `CORS_ORIGINS` environment variable. The default value permits both common local development ports:
+
+```bash
+CORS_ORIGINS=http://localhost:3001,http://localhost:3000
+```
+
+Set this to your production frontend URL when deploying:
+
+```bash
+CORS_ORIGINS=https://your-frontend-domain.com
+```
+
+<Tip>
+For local development, you do not need to configure any credentials or tokens to use most API features. Set `ANTHROPIC_API_KEY` only when you want to test NLP endpoints with real Claude responses.
+</Tip>

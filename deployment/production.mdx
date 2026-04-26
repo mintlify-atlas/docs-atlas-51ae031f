@@ -1,0 +1,184 @@
+---
+title: "Production deployment considerations for MultiSow"
+description: "Health checks, CORS configuration, running the backend with Granian, building the Next.js frontend, and verifying a MultiSow deployment is working end to end."
+keywords: ["production", "granian", "uvicorn", "health check", "CORS", "next.js build", "deployment verification"]
+---
+
+MultiSow is designed to run in production using [Granian](https://github.com/emmett-framework/granian) as the ASGI server for the FastAPI backend and Next.js in standalone output mode for the frontend. This page covers what to configure, how to run each process, and how to confirm the deployment is healthy.
+
+## Before you start
+
+Confirm the following before moving a MultiSow instance to production:
+
+- All required services (PostgreSQL, InfluxDB, Redis) are reachable and healthy
+- `MULTISOW_ENVIRONMENT` is set to `production`
+- `INFLUXDB_TOKEN` has been changed from the default `multisow-dev-token`
+- `CORS_ORIGINS` lists every domain that will serve the frontend
+- `ANTHROPIC_API_KEY` is set if you need the NLP advisor
+
+See the [environment variable reference](/deployment/environment) for the full list of variables.
+
+## Running the backend
+
+The `Dockerfile.ml` image starts the backend with Granian by default:
+
+```bash
+granian --interface asgi backend.main:app --host 0.0.0.0 --port 8001
+```
+
+If you are running outside Docker, activate your virtual environment first, then run the same command. Granian is listed in `requirements.txt` and will be available after `pip install -r requirements.txt`.
+
+<CodeGroup>
+
+```bash Granian (recommended)
+granian --interface asgi backend.main:app --host 0.0.0.0 --port 8001
+```
+
+```bash Uvicorn (alternative)
+uvicorn backend.main:app --host 0.0.0.0 --port 8001 --workers 2
+```
+
+</CodeGroup>
+
+<Note>
+Do not use `--reload` in production. Hot-reload watches the filesystem for changes and adds unnecessary overhead.
+</Note>
+
+The backend listens on port **8001**. Place a reverse proxy (nginx, Caddy, or a cloud load balancer) in front to terminate TLS and forward requests to this port.
+
+## CORS configuration
+
+The backend reads allowed origins from the `CORS_ORIGINS` environment variable, which accepts a comma-separated list:
+
+```bash
+CORS_ORIGINS=https://app.yourdomain.com,https://yourdomain.com
+```
+
+The backend permits any method and any header from the listed origins, and it allows credentials (cookies, `Authorization` headers). If `CORS_ORIGINS` is not set it defaults to `http://localhost:3001,http://localhost:3000`, which will block all requests from a production domain.
+
+<Warning>
+Do not set `CORS_ORIGINS` to `*` in production. MultiSow uses `allow_credentials=True`, which is incompatible with wildcard origins and will cause browsers to reject all cross-origin requests.
+</Warning>
+
+## Building the Next.js frontend
+
+Build the frontend before deploying it:
+
+```bash
+npm install
+npm run build
+```
+
+Start the production server on port 3001 (matching the Docker Compose configuration):
+
+```bash
+npm run start
+```
+
+This runs `next start -p 3001`. Ensure `NEXT_PUBLIC_API_URL` points to the publicly reachable backend URL before running `npm run build` — the value is baked into the client bundle at build time and cannot be changed without rebuilding.
+
+```bash
+NEXT_PUBLIC_API_URL=https://api.yourdomain.com npm run build
+npm run start
+```
+
+## Health checks
+
+### Backend health check
+
+The backend exposes a `/health` endpoint at all times, including before the ML subsystem finishes initialising:
+
+```bash
+curl http://localhost:8001/health
+```
+
+Expected response:
+
+```json
+{"status": "ok", "message": "Backend is running", "version": "2.0.0"}
+```
+
+The Docker Compose `web` service and the `Dockerfile.ml` image both run this check every 30 seconds with a 10-second timeout and 3 retries. Configure your load balancer or orchestrator to poll the same endpoint.
+
+### Database readiness
+
+PostgreSQL exposes a `pg_isready` health check. You can verify it directly:
+
+```bash
+docker compose exec postgres pg_isready -U multisow -d multisow_db
+```
+
+### InfluxDB readiness
+
+```bash
+docker compose exec influxdb influx ping
+```
+
+## Testing the deployment end to end
+
+<Steps>
+  <Step title="Check the backend health endpoint">
+    ```bash
+    curl https://api.yourdomain.com/health
+    ```
+    Confirm the response is `{"status": "ok", ...}`.
+  </Step>
+  <Step title="Verify the API documentation loads">
+    Open `https://api.yourdomain.com/docs` in a browser. The Swagger UI should render all routes without errors.
+  </Step>
+  <Step title="Test a crop list request">
+    ```bash
+    curl https://api.yourdomain.com/api/crops/
+    ```
+    The response should be a JSON array (empty `[]` if no crops have been added).
+  </Step>
+  <Step title="Test the NLP advisor (if enabled)">
+    ```bash
+    curl -X POST https://api.yourdomain.com/api/nlp/query \
+      -H "Content-Type: application/json" \
+      -d '{"query": "What crops grow well in the understory layer?"}'
+    ```
+    A response with a `reply` field confirms the NLP router is mounted and reachable.
+  </Step>
+  <Step title="Open the frontend">
+    Navigate to `https://app.yourdomain.com`. The homepage should load, and the farm designer at `/designer` should render the 3D canvas.
+  </Step>
+</Steps>
+
+## MLflow
+
+The MLflow UI runs on port **5000** and is not authenticated by default. In production, either:
+
+- Block port 5000 from public access and use a VPN or SSH tunnel to reach it
+- Place the MLflow service behind a reverse proxy with basic authentication
+
+The backend connects to MLflow at `MULTISOW_MLFLOW_TRACKING_URI`. If MLflow is unavailable the backend logs a warning and continues — experiment metadata will not be recorded, but all other functionality is unaffected.
+
+## Common issues
+
+<AccordionGroup>
+  <Accordion title="Frontend shows API errors after deployment">
+    Check that `NEXT_PUBLIC_API_URL` was set to the correct public backend URL before running `npm run build`. The value is embedded at build time. Rebuild the frontend after changing it.
+  </Accordion>
+  <Accordion title="CORS errors in the browser console">
+    Verify `CORS_ORIGINS` includes the exact origin (scheme, hostname, and port) the frontend is served from. A trailing slash or mismatched port will cause the browser to reject responses.
+  </Accordion>
+  <Accordion title="web service stays unhealthy in Docker Compose">
+    The `web` service will not pass its health check until `/health` returns HTTP 200. Check that PostgreSQL and InfluxDB passed their own health checks first (`docker compose ps`), then inspect the `web` logs with `docker compose logs web`.
+  </Accordion>
+  <Accordion title="NLP endpoints return fallback responses">
+    The `ANTHROPIC_API_KEY` variable is empty or not set. The backend logs a warning at startup: `ANTHROPIC_API_KEY not set — NLP endpoints will run in fallback mode.` Set the key and restart the backend.
+  </Accordion>
+  <Accordion title="ML endpoints return 503">
+    The FOHEM ML subsystem failed to initialise. Check the `web` container logs for a `ML bootstrap failed` warning. Optional Python dependencies (scikit-fuzzy, CatBoost, DEAP, SHAP) must all be installed for ML routes to mount. The `Dockerfile.ml` image installs them; bare `requirements.txt` installs do not.
+  </Accordion>
+</AccordionGroup>
+
+<CardGroup cols={2}>
+  <Card title="Environment variables" icon="sliders" href="/deployment/environment">
+    Full reference for every variable that affects production behavior.
+  </Card>
+  <Card title="Docker Compose deployment" icon="docker" href="/deployment/docker">
+    Start the full stack with all services using Docker Compose.
+  </Card>
+</CardGroup>

@@ -1,0 +1,58 @@
+---
+title: "MultiSow: AI-enhanced stratified intercropping platform"
+description: "MultiSow combines a 3D farm designer, FOHEM ML yield prediction, and NLP advisory tools to help farmers design and optimize multi-tier intercropping systems."
+---
+
+MultiSow is a full-stack agricultural platform that helps farmers plan, visualize, and optimize stratified intercropping systems. It combines an interactive 3D farm designer, a FOHEM (Fuzzy-Optimized Hybrid Ensemble Model) ML pipeline for yield prediction, a genetic algorithm optimizer, and a Claude-powered NLP advisor — all accessible from a single web interface.
+
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Get MultiSow running locally in under 5 minutes and design your first farm layout.
+  </Card>
+  <Card title="Installation" icon="wrench" href="/installation">
+    Detailed setup instructions for Python, Node.js, and Docker environments.
+  </Card>
+  <Card title="3D Farm Designer" icon="draw-polygon" href="/features/farm-designer">
+    Design multi-tier farm layouts with interactive 3D visualization and drawing tools.
+  </Card>
+  <Card title="FOHEM ML Engine" icon="brain" href="/ai-ml/fohem-overview">
+    Understand the hybrid ensemble model powering yield prediction and optimization.
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/overview">
+    Explore all REST endpoints for crops, plots, AI planning, and ML prediction.
+  </Card>
+  <Card title="Deployment Guide" icon="server" href="/deployment/docker">
+    Deploy the full stack with Docker Compose including PostgreSQL, Redis, and MLflow.
+  </Card>
+</CardGroup>
+
+## What MultiSow does
+
+MultiSow targets stratified intercropping — a farming technique where crops occupying different vertical layers (canopy, middle, understory, and root) are grown together to maximize land productivity. The platform guides farmers from initial design through to data-driven optimization:
+
+<Steps>
+  <Step title="Design your farm layout">
+    Use the interactive 3D designer at `/designer` to place crops across four strata layers. Draw rows, rectangles, or paint individual plants. Start from a regional preset or build from scratch.
+  </Step>
+  <Step title="Check compatibility and metrics">
+    The dashboard shows real-time Land Equivalent Ratio (LER), water savings, carbon sequestration, and economic ROI. Compatibility checks warn about allelopathy, root competition, and light conflicts.
+  </Step>
+  <Step title="Run yield prediction">
+    Feed your farm configuration into the FOHEM ML model at `/predict`. Get per-layer yield predictions with 80% confidence intervals and SHAP feature importance scores.
+  </Step>
+  <Step title="Optimize with AI">
+    Use the genetic algorithm optimizer at `/optimize` to find Pareto-optimal crop arrangements, or ask the NLP advisor to generate a full farm plan from plain English descriptions.
+  </Step>
+</Steps>
+
+## Platform architecture
+
+MultiSow is built on three layers that work together:
+
+- **Frontend** — Next.js 16 App Router with Three.js 3D rendering, Framer Motion animations, and Tailwind CSS styling
+- **Backend** — FastAPI service with SQLAlchemy ORM, async PostgreSQL, and modular routers for crops, AI planning, NLP, and ML
+- **ML subsystem** — FOHEM pipeline with Random Forest, CatBoost, ELM ensemble models, SHAP/LIME explainability, and DEAP genetic optimizer
+
+<Note>
+The ML subsystem degrades gracefully: if optional Python dependencies (SHAP, CatBoost, DEAP) are not installed, the API continues to serve all non-ML endpoints normally.
+</Note>

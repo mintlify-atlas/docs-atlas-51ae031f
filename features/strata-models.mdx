@@ -1,0 +1,147 @@
+---
+title: "Six regional preset strata models for intercropping"
+description: "Explore MultiSow's six pre-built regional intercropping models, from the beginner-friendly Wayanad Classic to the advanced Cocoa Premium research system."
+---
+
+MultiSow ships with six pre-configured regional strata models at `/strata`. Each model represents a validated multi-tier intercropping system calibrated for a specific agro-climatic zone in India. You can preview any model in a fullscreen 3D scene before applying it to the designer, or link directly to a model from the URL using the `?model=` query parameter.
+
+The page also shows four aggregate statistics across all models: 40–70% water conserved, 300+ quintals estimated yield per two acres, ₹8–12 lakh estimated annual revenue, and 88% sunlight captured.
+
+## Model cards
+
+Each model card shows the region, difficulty level, the three primary crops, acreage, estimated yield in quintals, and annual revenue. Click **View 3D Model** on any card to open the preview modal. Click **Edit in Designer** inside the modal to open the Farm Designer with that model pre-loaded.
+
+<CardGroup cols={2}>
+  <Card title="Wayanad Classic" icon="leaf">
+    **Region:** Wayanad, Kerala  
+    **Difficulty:** Beginner  
+    **Crops:** Coconut · Banana · Turmeric  
+    **Acreage:** 2 acres  
+    **Yield:** 390 Quintals  
+    **Revenue:** ₹13.5L/year
+
+    Traditional Kerala multi-tier system optimized for a humid tropical climate. A strong starting point for farmers new to intercropping.
+  </Card>
+  <Card title="Karnataka Spice Garden" icon="leaf">
+    **Region:** Coorg, Karnataka  
+    **Difficulty:** Intermediate  
+    **Crops:** Silver Oak · Papaya · Cardamom  
+    **Acreage:** 3 acres  
+    **Yield:** 510 Quintals  
+    **Revenue:** ₹7.8L/year
+
+    A high-value spice-focused model suited to the coffee-growing elevations of Coorg. Silver Oak provides shade regulation for the understorey.
+  </Card>
+  <Card title="Maharashtra Coconut-Mango" icon="leaf">
+    **Region:** Konkan, Maharashtra  
+    **Difficulty:** Intermediate  
+    **Crops:** Coconut · Mango · Turmeric  
+    **Acreage:** 2.5 acres  
+    **Yield:** 520 Quintals  
+    **Revenue:** ₹26.2L/year
+
+    A balanced coastal model pairing tall coconut palms with premium Alphonso mangoes and a turmeric ground cover.
+  </Card>
+  <Card title="Tamil Nadu Tropical" icon="leaf">
+    **Region:** Coimbatore, Tamil Nadu  
+    **Difficulty:** Beginner  
+    **Crops:** Coconut · Banana · Black Pepper  
+    **Acreage:** 2 acres  
+    **Yield:** 420 Quintals  
+    **Revenue:** ₹11.2L/year
+
+    Optimized for the southern coastal climate. Black pepper climbs the coconut trunks, making it a space-efficient three-layer design.
+  </Card>
+  <Card title="Andhra Commercial" icon="leaf">
+    **Region:** Godavari, Andhra Pradesh  
+    **Difficulty:** Advanced  
+    **Crops:** Mango · Banana · Groundnut  
+    **Acreage:** 5 acres  
+    **Yield:** 780 Quintals  
+    **Revenue:** ₹32.5L/year
+
+    A large-scale commercial model focused on export-quality Banaganapalli mangoes. The highest revenue model in the preset library.
+  </Card>
+  <Card title="Cocoa Premium" icon="leaf">
+    **Region:** Research Model  
+    **Difficulty:** Advanced  
+    **Crops:** Coconut · Cocoa · Vanilla  
+    **Acreage:** 3 acres  
+    **Yield:** 340 Quintals  
+    **Revenue:** ₹28.8L/year
+
+    A premium research-grade system built around fine-flavour cocoa with vanilla as a high-value climber. Lower quintal yield, highest per-kilogram market value.
+  </Card>
+</CardGroup>
+
+## Difficulty levels
+
+<AccordionGroup>
+  <Accordion title="Beginner">
+    Wayanad Classic and Tamil Nadu Tropical are marked Beginner. Both use widely available planting material, require minimal pruning knowledge, and have forgiving spacing tolerances. Recommended for farms transitioning from monoculture to multi-tier systems.
+  </Accordion>
+  <Accordion title="Intermediate">
+    Karnataka Spice Garden and Maharashtra Coconut-Mango require understanding of shade management and more precise planting calendars. Silver Oak in the Karnataka model needs regular canopy thinning to prevent over-shading of the cardamom layer.
+  </Accordion>
+  <Accordion title="Advanced">
+    Andhra Commercial and Cocoa Premium demand close attention to irrigation scheduling, post-harvest handling, and market linkages. The Cocoa Premium model involves vanilla hand-pollination, which is labor-intensive.
+  </Accordion>
+</AccordionGroup>
+
+## Using the 3D preview modal
+
+Click **View 3D Model** on any card to open the fullscreen preview. The modal renders the model's plants and row layout using the same Three.js engine as the designer.
+
+<Steps>
+  <Step title="Open the modal">
+    Click **View 3D Model**. The modal opens at a fixed size showing the farm scene, a crop layers legend in the bottom-left corner, and camera controls hint in the bottom-right corner.
+  </Step>
+  <Step title="Navigate the scene">
+    Use the same controls as the designer canvas: left-click drag to orbit, scroll wheel to zoom, right-click drag to pan. The plant count and row count are shown in the modal footer.
+  </Step>
+  <Step title="Toggle fullscreen">
+    Click the fullscreen icon in the modal header to expand the scene to fill the entire browser window. Click it again to return to the windowed view.
+  </Step>
+  <Step title="Reset the camera">
+    Click the **reset view** icon (circular arrow) to return the camera to its default position if you have orbited too far.
+  </Step>
+  <Step title="Open in the designer">
+    Click **Edit in Designer** at the bottom of the modal to navigate to `/designer` with the selected model pre-loaded. You can then modify the layer stack, change configuration parameters, and run a prediction.
+  </Step>
+</Steps>
+
+<Note>
+You can also navigate directly to a model's 3D preview using the URL: `/strata?model=wayanad-classic`. Replace the value with any model ID (`karnataka-spice`, `maharashtra-coconut`, `tamil-tropical`, `andhra-commercial`, `cocoa-premium`).
+</Note>
+
+## Crop layer visualization
+
+Inside the 3D preview modal, the crop layers legend uses color coding to distinguish the three primary crops per model:
+
+- **Dark green** — canopy-layer crop (e.g., Coconut, Silver Oak, Mango)
+- **Medium green** — mid-storey crop (e.g., Banana, Coffee, Cocoa)
+- **Amber** — understory or ground-cover crop (e.g., Turmeric, Cardamom, Vanilla)
+
+Plants are generated from the model's spacing values and scaled to the model's configured acreage. Row layouts follow the spacing defined for each species.
+
+## Choosing the right model
+
+<Tabs>
+  <Tab title="By experience level">
+    Start with **Wayanad Classic** or **Tamil Nadu Tropical** if you have not grown a multi-tier system before. Both are two-acre designs with three compatible species and minimal crop management complexity.
+  </Tab>
+  <Tab title="By revenue target">
+    **Andhra Commercial** produces the highest annual revenue at ₹32.5L/year but requires five acres and advanced management. **Maharashtra Coconut-Mango** offers a good balance at ₹26.2L/year over 2.5 acres.
+  </Tab>
+  <Tab title="By region">
+    Match your agro-climatic zone: the Wayanad and Karnataka models suit high-rainfall humid zones; Maharashtra and Tamil Nadu models suit moderate rainfall coastal zones; Andhra Commercial suits the fertile Godavari delta; Cocoa Premium is a research model applicable across tropical South India.
+  </Tab>
+</Tabs>
+
+<Tip>
+After applying a model to the designer, run the FOHEM yield prediction to get site-specific projections adjusted for your actual farm area and soil type. The preset revenue figures are based on the model's reference acreage, not your farm's size.
+</Tip>
+
+## Creating a custom model
+
+If none of the six presets match your requirements, click **Create Custom Model** at the top-right of the strata page. This navigates to the Farm Designer with an empty layer stack, where you build a fully custom crop configuration.

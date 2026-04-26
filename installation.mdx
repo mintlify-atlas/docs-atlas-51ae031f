@@ -1,0 +1,218 @@
+---
+title: "Detailed installation guide for MultiSow"
+description: "Step-by-step setup covering Python 3.10+ virtual environments, Node 20+, environment variables, optional ML extras, and the full Docker Compose stack."
+---
+
+MultiSow requires Python 3.10 or later for the FastAPI backend and ML pipeline, and Node.js 20 or later for the Next.js frontend. This page covers both the manual local setup — including virtual environment isolation and optional ML dependency installation — and the Docker Compose path that starts the full stack with a single command.
+
+## Prerequisites
+
+| Requirement | Minimum version | Notes |
+| --- | --- | --- |
+| Python | 3.10 | 3.11 or 3.12 recommended |
+| Node.js | 20 | LTS release preferred |
+| npm | Included with Node.js | Used for frontend and scripts |
+| Docker + Compose | Any recent version | Optional; required for the Docker path |
+
+<Warning>
+  The `run.sh` launcher calls `python3`. Confirm that `python3 --version` returns 3.10 or later before proceeding. On Windows, use `python` instead of `python3` and run `run.bat` as the launcher.
+</Warning>
+
+## Manual installation
+
+### 1. Clone the repository
+
+```bash terminal
+git clone https://github.com/Jashudhar-K/multisow.git
+cd multisow
+```
+
+### 2. Set up a Python virtual environment
+
+Using a virtual environment keeps MultiSow's Python dependencies isolated from your system Python.
+
+<CodeGroup>
+
+```bash macOS / Linux
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+```bash Windows
+python -m venv .venv
+.venv\Scripts\activate
+```
+
+</CodeGroup>
+
+<Tip>
+  The `npm run backend` script in `package.json` references `.venv\Scripts\python.exe` directly, so naming your virtual environment `.venv` in the project root is required for that script to work on Windows.
+</Tip>
+
+### 3. Install Python dependencies
+
+With the virtual environment active, install the core requirements:
+
+```bash terminal
+pip install -r requirements.txt
+```
+
+This installs the following core packages:
+
+- **FastAPI** and **Granian** — API server and ASGI runner
+- **SQLAlchemy** and **asyncpg** — ORM and async PostgreSQL driver
+- **Pydantic** and **pydantic-settings** — data validation and env config
+- **numpy**, **pandas**, **scipy**, **scikit-learn** — ML core
+- **anthropic** — Claude NLP advisor integration
+- **arq** — async background job queue
+
+#### Optional ML extras
+
+Full FOHEM support requires additional packages that are commented out in `requirements.txt`. Install them manually if you need SHAP explainability, CatBoost ensemble models, genetic algorithm optimization, or InfluxDB sensor ingestion:
+
+```bash terminal
+pip install scikit-fuzzy catboost deap shap lime \
+            influxdb-client mlflow alembic celery redis \
+            geopandas rasterio psycopg2-binary
+```
+
+<Note>
+  The application starts and serves all non-ML endpoints even without these extras. Missing optional dependencies trigger a graceful fallback, not a crash.
+</Note>
+
+### 4. Install Node.js dependencies
+
+```bash terminal
+npm install
+```
+
+This installs the Next.js frontend, Three.js 3D renderer, React Testing Library, Vitest, and Playwright alongside all other frontend dependencies listed in `package.json`.
+
+### 5. Configure environment variables
+
+Copy the template file and edit it with your values:
+
+```bash terminal
+cp .env.example .env
+```
+
+The table below covers every variable in `.env.example`:
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `MULTISOW_ENVIRONMENT` | `development` | Runtime environment label |
+| `MULTISOW_DATABASE_URL` | `sqlite:///./sql_app.db` | SQLAlchemy database URL; swap for PostgreSQL in production |
+| `MULTISOW_INFLUXDB_URL` | `http://localhost:8086` | InfluxDB 2.x endpoint for sensor data |
+| `MULTISOW_INFLUXDB_TOKEN` | `multisow-dev-token` | InfluxDB auth token |
+| `MULTISOW_INFLUXDB_ORG` | `multisow` | InfluxDB organisation name |
+| `MULTISOW_INFLUXDB_BUCKET` | `sensor_data` | InfluxDB bucket for ingestion |
+| `MULTISOW_POSTGRES_URL` | _(empty)_ | PostgreSQL/PostGIS URL for geospatial features |
+| `MULTISOW_REDIS_URL` | `redis://localhost:6379/0` | Redis URL for the arq background worker |
+| `MULTISOW_MLFLOW_TRACKING_URI` | `http://localhost:5000` | MLflow tracking server URL |
+| `MULTISOW_ML_MODEL_PATH` | `./data/models` | Directory where trained models are stored |
+| `MULTISOW_FEATURE_STORE_PATH` | `./data/feature_store` | Feature store directory |
+| `MULTISOW_FOHEM_BOOTSTRAP_ON_STARTUP` | `true` | Bootstrap FOHEM models on backend start |
+| `MULTISOW_FOHEM_AUTO_RETRAIN_THRESHOLD` | `50` | New-sample count that triggers automatic retraining |
+| `BACKEND_URL` | `http://localhost:8001` | Backend URL used by Next.js server components |
+| `NEXT_PUBLIC_API_URL` | `http://localhost:8001` | Backend URL exposed to the browser |
+| `NEXT_PUBLIC_ENABLE_3D` | `true` | Enable Three.js 3D farm designer |
+| `NEXT_PUBLIC_ENABLE_ML` | `true` | Enable ML prediction and optimization features |
+| `CORS_ORIGINS` | `http://localhost:3001,http://localhost:3000` | Comma-separated allowed origins for FastAPI CORS |
+| `ANTHROPIC_API_KEY` | _(required for NLP)_ | Claude API key for the NLP advisor |
+| `NLP_ENABLED` | `true` | Toggle the NLP advisor feature |
+| `NLP_MODEL` | `claude-opus-4-5` | Claude model used for advisory requests |
+| `NLP_MAX_TOKENS` | `400` | Maximum tokens per NLP response |
+| `NLP_LANGUAGE_DEFAULT` | `english` | Default language for NLP responses |
+
+<Warning>
+  Never commit your real `ANTHROPIC_API_KEY` to version control. The `.env` file is already in `.gitignore`; the `.env.example` file is a template only and must not contain real secrets.
+</Warning>
+
+### 6. Start the services
+
+<CodeGroup>
+
+```bash Combined (recommended)
+npm run dev:all
+```
+
+```bash Separate terminals
+# Terminal 1 — backend on port 8001
+npm run backend
+
+# Terminal 2 — frontend on port 3001
+npm run dev
+```
+
+```bash macOS / Linux launcher
+chmod +x run.sh && ./run.sh
+```
+
+</CodeGroup>
+
+Verify both services are running:
+
+```bash terminal
+curl http://localhost:8001/health
+curl http://localhost:3001/api/health
+```
+
+## Docker installation
+
+The Docker Compose stack starts the full suite of services — FastAPI backend, Next.js frontend, PostgreSQL, InfluxDB, Redis, MLflow, and the arq background worker — in isolated containers.
+
+### Start the core stack
+
+```bash terminal
+docker-compose up -d
+```
+
+Default service endpoints after the stack is healthy:
+
+| Service | Port | URL |
+| --- | --- | --- |
+| FastAPI (`web`) | 8001 | `http://localhost:8001` |
+| Next.js (`frontend`) | 3001 | `http://localhost:3001` |
+| PostgreSQL | 5432 | — |
+| InfluxDB | 8086 | `http://localhost:8086` |
+| Redis | 6379 | — |
+| MLflow | 5000 | `http://localhost:5000` |
+| arq worker | — | Background jobs only |
+
+### Run the ML training job
+
+Use the `train` profile to execute a one-off training run inside a clean container:
+
+```bash terminal
+docker compose --profile tools run --rm train
+```
+
+<Note>
+  The Docker Compose setup reads variables from your `.env` file. Copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY` before running `docker-compose up`.
+</Note>
+
+## Verify the installation
+
+Open the following URLs to confirm everything is working:
+
+- **Frontend** — `http://localhost:3001`
+- **Farm designer** — `http://localhost:3001/designer`
+- **Backend API docs** — `http://localhost:8001/docs`
+- **Backend health** — `http://localhost:8001/health`
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Return to the quickstart for a condensed path from clone to designer.
+  </Card>
+  <Card title="Environment variables" icon="gear" href="/deployment/environment">
+    Full reference for configuring MultiSow for staging and production deployments.
+  </Card>
+  <Card title="Docker deployment" icon="docker" href="/deployment/docker">
+    Configure the Compose stack for production use with external databases.
+  </Card>
+  <Card title="FOHEM ML engine" icon="brain" href="/ai-ml/fohem-overview">
+    Learn how to train and tune the yield prediction model with your own farm data.
+  </Card>
+</CardGroup>

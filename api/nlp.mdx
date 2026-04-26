@@ -1,0 +1,445 @@
+---
+title: "NLP API: farm advisor, chat, and soil card parsing"
+description: "MultiSow NLP API using Claude 4.5 — ask farm questions, chat multi-turn, extract parameters from text, parse soil cards, and generate planting advice."
+---
+
+The MultiSow NLP endpoints are powered by Anthropic Claude 4.5 when an API key is configured, and fall back to rule-based responses automatically when none is present. All endpoints live under the `/api/nlp` prefix. This page documents request and response schemas for every endpoint, including the two read-only status endpoints that let you verify NLP availability and retrieve the supported language list.
+
+## Health check
+
+Verify whether the NLP subsystem is ready and whether the Claude API key is configured.
+
+```http
+GET /api/nlp/health
+```
+
+### Response
+
+<ResponseField name="nlp_enabled" type="boolean">
+  `true` if the NLP module is loaded and enabled.
+</ResponseField>
+
+<ResponseField name="api_key_configured" type="boolean">
+  `true` if an `ANTHROPIC_API_KEY` is present in the environment. When `false`, all advisor endpoints operate in fallback mode using rule-based responses.
+</ResponseField>
+
+<ResponseField name="model" type="string">
+  The Claude model identifier in use (e.g., `"claude-sonnet-4-5"`).
+</ResponseField>
+
+<ResponseField name="supported_languages" type="array">
+  List of language key strings supported by the advisor (e.g., `["english", "hindi", "kannada"]`).
+</ResponseField>
+
+<ResponseField name="status" type="string">
+  `"ready"` when the API key is configured; `"fallback_mode"` otherwise.
+</ResponseField>
+
+### Example
+
+```bash
+curl http://localhost:8001/api/nlp/health
+```
+
+```json
+{
+  "nlp_enabled": true,
+  "api_key_configured": true,
+  "model": "claude-sonnet-4-5",
+  "supported_languages": ["english", "hindi", "kannada", "tamil", "telugu", "malayalam", "marathi"],
+  "status": "ready"
+}
+```
+
+---
+
+## Supported languages
+
+Return the full map of supported language keys to their display names and locale codes.
+
+```http
+GET /api/nlp/languages
+```
+
+### Response
+
+<ResponseField name="languages" type="object">
+  An object whose keys are language identifiers (e.g., `"hindi"`) and whose values are objects with display name and locale metadata. The exact shape of each value depends on the `SUPPORTED_LANGUAGES` configuration in `ml/nlp/config.py`.
+</ResponseField>
+
+### Example
+
+```bash
+curl http://localhost:8001/api/nlp/languages
+```
+
+```json
+{
+  "languages": {
+    "english": {"name": "English", "code": "en"},
+    "hindi": {"name": "Hindi", "code": "hi"},
+    "kannada": {"name": "Kannada", "code": "kn"},
+    "tamil": {"name": "Tamil", "code": "ta"},
+    "telugu": {"name": "Telugu", "code": "te"},
+    "malayalam": {"name": "Malayalam", "code": "ml"},
+    "marathi": {"name": "Marathi", "code": "mr"}
+  }
+}
+```
+
+---
+
+## Ask a question
+
+Send a single farm question and receive a direct answer. Optionally include farm context to get more relevant advice.
+
+```http
+POST /api/nlp/ask
+```
+
+### Request body
+
+<ParamField body="text" type="string" required>
+  The question to ask the farm advisor. Minimum 2 characters, maximum 1000 characters.
+</ParamField>
+
+<ParamField body="farm_id" type="string">
+  Optional identifier for the farm this question relates to. Used for context but not looked up in the database by this endpoint.
+</ParamField>
+
+<ParamField body="language" type="string">
+  Language for the response. Must be a key from `GET /api/nlp/languages`. Defaults to `"english"`.
+</ParamField>
+
+<ParamField body="farm_context" type="object">
+  Optional free-form object containing farm data to include as context in the prompt (e.g., `{"soil_type": "laterite", "acres": 2, "crops": ["Coconut", "Banana"]}`).
+</ParamField>
+
+### Response
+
+The response shape is defined by the `ask_advisor` function in `ml/nlp/llm_advisor.py`. It typically includes:
+
+<ResponseField name="answer" type="string">
+  The advisor's response to the question.
+</ResponseField>
+
+<ResponseField name="source" type="string">
+  Indicates whether the response came from the Claude API (`"claude"`) or the rule-based fallback (`"fallback"`).
+</ResponseField>
+
+<ResponseField name="confidence" type="number">
+  Confidence score between 0 and 1. Typically `0.95` for Claude responses and `0.6` for fallback responses.
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:8001/api/nlp/ask \
+  -H "Content-Type: application/json" \
+  -d '{
+    "text": "What is the best spacing for coconut in a multi-tier system?",
+    "language": "english",
+    "farm_context": {"soil_type": "laterite", "acres": 2}
+  }'
+```
+
+```json
+{
+  "answer": "For coconut in a multi-tier system on laterite soil, a spacing of 7.5–8 metres between trees is recommended. This allows sufficient light for middle and understory crops while maintaining a productive canopy density of around 150–170 trees per hectare.",
+  "source": "claude",
+  "confidence": 0.95
+}
+```
+
+---
+
+## Multi-turn chat
+
+Hold a multi-turn conversation with the farm advisor by sending a full message history. Each call should include all prior messages to maintain context.
+
+```http
+POST /api/nlp/chat
+```
+
+### Request body
+
+<ParamField body="messages" type="array" required>
+  Ordered list of conversation messages. Must contain at least one message. Each item has a `role` and `content`.
+
+  <Expandable title="messages item fields">
+    <ParamField body="role" type="string" required>
+      Message author. Must be `"user"` or `"assistant"`.
+    </ParamField>
+    <ParamField body="content" type="string" required>
+      Message text. Minimum 1 character.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField body="farm_context" type="object">
+  Optional farm data object passed as context to the advisor for the current turn.
+</ParamField>
+
+### Response
+
+<ResponseField name="answer" type="string">
+  The assistant's response to the latest user message.
+</ResponseField>
+
+<ResponseField name="source" type="string">
+  `"claude"` or `"fallback"`.
+</ResponseField>
+
+<ResponseField name="confidence" type="number">
+  `0.95` for Claude responses, `0.6` for fallback.
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:8001/api/nlp/chat \
+  -H "Content-Type: application/json" \
+  -d '{
+    "messages": [
+      {"role": "user", "content": "I have 3 acres of laterite soil in Kerala."},
+      {"role": "assistant", "content": "Kerala laterite soil works well for coconut-based multi-tier systems. What is your budget?"},
+      {"role": "user", "content": "About 4 lakh rupees."}
+    ],
+    "farm_context": {"region": "Kerala", "soil_type": "laterite", "acres": 3}
+  }'
+```
+
+```json
+{
+  "answer": "With ₹4 lakh for 3 acres of Kerala laterite, a Wayanad-style coconut + banana + turmeric system is feasible. The setup cost is approximately ₹2.8–3.2 lakh, leaving a buffer for contingency and Year 1 maintenance.",
+  "source": "claude",
+  "confidence": 0.95
+}
+```
+
+---
+
+## Extract farm parameters
+
+Parse a free-text farm description and extract structured parameters suitable for pre-filling the farm designer form.
+
+```http
+POST /api/nlp/extract-parameters
+```
+
+### Request body
+
+<ParamField body="text" type="string" required>
+  Natural language description of the farm. Minimum 5 characters, maximum 2000 characters. Example: `"I have 5 acres in Wayanad with red laterite soil and drip irrigation."`
+</ParamField>
+
+### Response
+
+<ResponseField name="parameters" type="object">
+  Extracted farm parameters as a structured object. Fields populated depend on what the advisor can identify in the text. Common fields include `region`, `soil_type`, `acres`, `irrigation`, and `crops`.
+</ResponseField>
+
+<ResponseField name="ready_for_designer" type="boolean">
+  `true` when both `region` and `soil_type` were successfully extracted — the minimum required to pre-fill the farm designer.
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:8001/api/nlp/extract-parameters \
+  -H "Content-Type: application/json" \
+  -d '{
+    "text": "I have 5 acres in Wayanad with red laterite soil and drip irrigation. I want to grow coconut, banana, and turmeric."
+  }'
+```
+
+```json
+{
+  "parameters": {
+    "region": "Wayanad",
+    "soil_type": "laterite",
+    "acres": 5,
+    "irrigation": "drip",
+    "crops": ["coconut", "banana", "turmeric"]
+  },
+  "ready_for_designer": true
+}
+```
+
+---
+
+## Parse soil card
+
+Extract soil nutrient and pH values from raw text copied or OCR'd from a soil health card. Returns structured parameters ready for use in the yield predictor.
+
+```http
+POST /api/nlp/parse-soil-card
+```
+
+### Request body
+
+<ParamField body="card_text" type="string" required>
+  Text content of the soil health card. Minimum 10 characters, maximum 5000 characters. Can be OCR output or manually typed values from a government soil test report.
+</ParamField>
+
+### Response
+
+Returns HTTP 422 with `{"detail": "Could not extract soil parameters. Please check the text and try again."}` if no recognisable soil parameters are found.
+
+<ResponseField name="soil_parameters" type="object">
+  Extracted soil nutrient values. Fields populated depend on what is present in the card text. Common fields include `pH`, `N` (nitrogen ppm), `P` (phosphorus ppm), `K` (potassium ppm), `organic_carbon`, and `EC` (electrical conductivity).
+</ResponseField>
+
+<ResponseField name="ready_for_designer" type="boolean">
+  `true` when `pH` was successfully extracted — the minimum required to use the parameters in the yield predictor.
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:8001/api/nlp/parse-soil-card \
+  -H "Content-Type: application/json" \
+  -d '{
+    "card_text": "Soil Health Card\nFarmer: Ravi Kumar\npH: 6.2\nNitrogen: 280 kg/ha\nPhosphorus: 18 kg/ha\nPotassium: 142 kg/ha\nOrganic Carbon: 0.68%\nEC: 0.31 dS/m"
+  }'
+```
+
+```json
+{
+  "soil_parameters": {
+    "pH": 6.2,
+    "N": 280,
+    "P": 18,
+    "K": 142,
+    "organic_carbon": 0.68,
+    "EC": 0.31
+  },
+  "ready_for_designer": true
+}
+```
+
+---
+
+## Explain prediction
+
+Generate a plain-language explanation of an ML yield prediction result. The advisor uses the prediction data and SHAP feature values as context to produce farmer-friendly text.
+
+```http
+POST /api/nlp/explain-prediction
+```
+
+### Request body
+
+<ParamField body="prediction" type="object" required>
+  The ML prediction object to explain. Typically the response from `POST /ml/predict`. Must include at minimum the predicted yield values and, if available, SHAP feature importance data.
+</ParamField>
+
+<ParamField body="farm_context" type="object" required>
+  Farm data object providing context for the explanation (e.g., `{"farm_id": "farm_001", "acres": 2, "soil_type": "laterite"}`).
+</ParamField>
+
+<ParamField body="language" type="string">
+  Language for the explanation text. Must be a key from `GET /api/nlp/languages`. Defaults to `"english"`.
+</ParamField>
+
+### Response
+
+<ResponseField name="explanation" type="string">
+  Plain-language explanation of the prediction result, written for a farmer audience. Covers the predicted yield outcome, the top factors driving it, and any recommended actions.
+</ResponseField>
+
+<ResponseField name="language" type="string">
+  The language used for the explanation, as echoed from the request.
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:8001/api/nlp/explain-prediction \
+  -H "Content-Type: application/json" \
+  -d '{
+    "prediction": {
+      "prediction_id": "pred_abc123",
+      "system_LER": 1.42,
+      "layers": [
+        {"layer": "canopy", "predicted_yield_t_ha": 2.6}
+      ]
+    },
+    "farm_context": {"farm_id": "farm_001", "acres": 2, "soil_type": "laterite"},
+    "language": "english"
+  }'
+```
+
+```json
+{
+  "explanation": "Your canopy layer (Coconut) is predicted to yield 2.6 tonnes per hectare, which is slightly below the regional average of 2.8 t/ha. The main limiting factor is water availability — your VWC reading of 0.18 is in the moderate stress range. Consider increasing irrigation frequency during dry months. Your overall Land Equivalent Ratio of 1.42 means your multi-tier system is 42% more productive than growing any single crop alone.",
+  "language": "english"
+}
+```
+
+---
+
+## Planting advice
+
+Generate a seasonal planting guide for a named preset model, tailored to the provided farm context.
+
+```http
+POST /api/nlp/planting-advice
+```
+
+### Request body
+
+<ParamField body="preset_name" type="string" required>
+  Name of the intercropping preset to generate advice for (e.g., `"Wayanad Classic"`, `"Karnataka Spice Garden"`). Minimum 2 characters.
+</ParamField>
+
+<ParamField body="farm_context" type="object" required>
+  Farm data object with parameters relevant to planting scheduling (e.g., `{"region": "Wayanad", "acres": 2, "soil_type": "laterite", "irrigation": "drip"}`).
+</ParamField>
+
+<ParamField body="language" type="string">
+  Language for the advice text. Must be a key from `GET /api/nlp/languages`. Defaults to `"english"`.
+</ParamField>
+
+### Response
+
+<ResponseField name="advice" type="string">
+  Seasonal planting guide covering planting windows, spacing, irrigation setup sequence, and first-year maintenance milestones for the named preset.
+</ResponseField>
+
+<ResponseField name="preset_name" type="string">
+  The preset name as provided in the request, echoed back for confirmation.
+</ResponseField>
+
+<ResponseField name="language" type="string">
+  The language used, echoed from the request.
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:8001/api/nlp/planting-advice \
+  -H "Content-Type: application/json" \
+  -d '{
+    "preset_name": "Wayanad Classic",
+    "farm_context": {
+      "region": "Wayanad",
+      "acres": 2,
+      "soil_type": "laterite",
+      "irrigation": "drip"
+    },
+    "language": "english"
+  }'
+```
+
+```json
+{
+  "advice": "For the Wayanad Classic system on 2 acres of laterite soil with drip irrigation:\n\n**Month 1–2 (June–July, onset of monsoon):** Plant coconut saplings at 8m × 8m spacing. Install drip lines before planting. Mulch with coir pith.\n\n**Month 3 (August):** Plant banana suckers at 3m spacing between coconut rows. Apply potassium-rich basal fertiliser.\n\n**Month 6 (November):** Transplant turmeric rhizomes at 50cm spacing in the understory. Soil temperature should be above 20°C.\n\n**Month 8 onward:** Train Black Pepper cuttings on coconut trunks (2 vines per tree). First harvest of turmeric expected at Month 14.",
+  "preset_name": "Wayanad Classic",
+  "language": "english"
+}
+```
+
+<Note>
+  All NLP endpoints operate in fallback mode when `ANTHROPIC_API_KEY` is not set. Fallback responses are rule-based and may be less detailed than Claude-generated responses. Check `GET /api/nlp/health` to confirm the current operating mode before integrating.
+</Note>

@@ -1,0 +1,182 @@
+---
+title: "SHAP and LIME explainability in MultiSow"
+description: "Interpret FOHEM yield predictions using SHAP waterfall plots, LIME local feature weights, and Claude-generated NLP summaries for each strata layer."
+keywords: ["SHAP", "LIME", "explainability", "feature importance", "FOHEM", "natural language explanation", "TreeExplainer"]
+---
+
+MultiSow exposes two complementary explainability methods for every FOHEM prediction: SHAP (SHapley Additive exPlanations) for the Random Forest and CatBoost sub-models, and LIME (Local Interpretable Model-agnostic Explanations) for the Fuzzy Inference System and Extreme Learning Machine. Together they answer two distinct questions — SHAP answers "which features drove this ensemble prediction?", while LIME answers "how sensitive is the FIS or ELM to each input near this particular observation?". A Claude-generated natural language summary translates both into farmer-readable guidance.
+
+## Accessing explainability
+
+### From a prediction result card
+
+Every per-layer result card on the `/predict` page includes an **Explain This Layer** button. Clicking it navigates to the explainability view with the prediction ID and layer pre-loaded — you do not need to copy the prediction ID manually.
+
+### By prediction ID
+
+If you have the prediction ID from a previous run (visible in the result header with a copy button), you can reach the explain view at:
+
+```
+GET /ml/explain/{prediction_id}?layer=canopy
+```
+
+Valid layer values: `canopy`, `middle`, `understory`, `belowground`.
+
+<Warning>
+  Prediction results are cached server-side for up to 200 entries on a first-in-first-out basis. If more than 200 predictions have been run since yours, the cache entry will be gone and the explain endpoint returns HTTP 404. Re-run the prediction to regenerate it.
+</Warning>
+
+## SHAP explanations
+
+SHAP uses the TreeExplainer algorithm for the Random Forest and CatBoost sub-models, which computes exact Shapley values by exploiting the tree structure rather than approximating with kernel methods. The result is a per-feature contribution value in the same units as the prediction output (t/ha).
+
+### What the waterfall plot shows
+
+The waterfall plot on the explain page starts from the expected model output (the average prediction across the training set) and shows each feature's additive contribution toward or away from the actual prediction for this specific input.
+
+- A bar pointing right means that feature's value pushed the prediction **above** the baseline for this observation
+- A bar pointing left means it pulled the prediction **below** baseline
+- The endpoint of all bars added together equals the final predicted yield
+
+### Weighted SHAP
+
+Because FOHEM is an ensemble, SHAP values are computed separately for the RF and CatBoost sub-models and then combined using the GA-optimised weights:
+
+```
+weighted_shap[feature] = (w_rf × rf_shap[feature] + w_cb × cb_shap[feature]) / (w_rf + w_cb)
+```
+
+This means a feature that matters a lot to CatBoost but not to RF will appear with intermediate importance proportional to CatBoost's weight in the final ensemble.
+
+### Fallback behaviour
+
+If the `shap` Python package is not installed, SHAP values are approximated using the Random Forest's built-in `feature_importances_` attribute (Gini importance). This is a global measure rather than a local one, so waterfall bars will not vary between predictions — they will all show the same ranking. The fallback is indicated by the model version string `fohem-v2.0-heuristic` in the prediction header.
+
+### Common SHAP findings by layer
+
+<AccordionGroup>
+  <Accordion title="Canopy layer">
+    | Feature | High positive SHAP | High negative SHAP |
+    | --- | --- | --- |
+    | LAI | Dense canopy captured more light (LAI > 5) | Sparse canopy under-utilised available PAR (LAI < 2.5) |
+    | k_coeff | Low extinction allowed light to filter down beneficially | High extinction blocked lower layers excessively |
+    | GDD | Sufficient heat accumulated for phenological development | Below-optimal heat sum slowing canopy crop development |
+    | solar_elevation | High sun angle maximised direct PAR capture | Low sun angle reduced effective canopy illumination |
+  </Accordion>
+  <Accordion title="Middle layer">
+    | Feature | High positive SHAP | High negative SHAP |
+    | --- | --- | --- |
+    | shade_fraction | Shade from above within tolerance (0.3–0.6 for cocoa, coffee) | Excessive shade suppressing photosynthesis (> 0.7) |
+    | soil_K | Adequate potassium for bunch and fruit development | Potassium deficiency limiting banana/papaya yield |
+    | VWC | Optimal moisture at 0.25–0.35 cm³/cm³ | DRY or WET extremes stressing middle-tier crops |
+  </Accordion>
+  <Accordion title="Understory layer">
+    | Feature | High positive SHAP | High negative SHAP |
+    | --- | --- | --- |
+    | root_overlap | Low overlap meaning minimal competition | High overlap with middle-layer roots depleting N |
+    | soil_N | High nitrogen supporting rhizome development | Nitrogen depletion after canopy and middle roots competed |
+    | VWC | Consistent moisture for ginger and turmeric | Drought stress common in dry seasons |
+  </Accordion>
+  <Accordion title="Belowground layer">
+    | Feature | High positive SHAP | High negative SHAP |
+    | --- | --- | --- |
+    | root_depth | Deep roots accessing subsoil moisture and nutrients | Shallow root depth competing with understory in topsoil |
+    | root_overlap | Low overlap with upper layers | Severe competition — ROI > 0.5 triggers FIS SEVERE rules |
+    | soil_N | Sufficient nitrogen after upper-layer demand | Depletion below 60 ppm limiting root crop yield |
+  </Accordion>
+</AccordionGroup>
+
+## LIME explanations
+
+LIME (Local Interpretable Model-agnostic Explanations) approximates the behaviour of the FIS and ELM sub-models near a specific input by sampling a perturbed neighbourhood, running all samples through the target sub-model, and fitting a linear model to the resulting input–output pairs. The linear coefficients become the feature weights.
+
+### Why LIME targets the FIS and ELM
+
+SHAP's TreeExplainer is efficient for tree-based models but does not apply to fuzzy systems or neural networks. LIME is model-agnostic: it needs only a predict function that accepts a 2D numpy array and returns predictions, which both `StratifiedFuzzyInferenceSystem.infer_batch` and `ELMSubModel.predict` satisfy.
+
+### Selecting the sub-model
+
+The explain endpoint runs LIME explanations for both `fis` and `elm` sub-models by default. The frontend shows the FIS explanation first because the FIS stress scores are more directly interpretable for farm management decisions.
+
+### LIME feature weight table
+
+The LIME contribution table shows:
+
+| Column | Description |
+| --- | --- |
+| Feature | Input variable name |
+| Weight | Signed coefficient of the local linear approximation. Positive means increasing this feature increases the FIS stress score or ELM prediction near this point. |
+| Value | The actual input value for this prediction |
+
+<Note>
+  LIME weights are local — they describe sensitivity near this specific observation, not across the whole feature space. A weight of 0.08 for VWC does not mean VWC is globally the second most important feature; it means that a small increase in VWC near this VWC value would increase the sub-model output by about 0.08 units.
+</Note>
+
+### Perturbation fallback
+
+If the `lime` Python package is not installed, a finite-difference perturbation method replaces the LIME tabular explainer. For each feature, the predictor is called with value + δ and value − δ (where δ = 0.1 × standard deviation of that feature in the training set), and the sensitivity is `|predict(x + δ) − predict(x − δ)| / 2δ`. This approximation is less statistically rigorous than LIME but provides a usable local sensitivity ranking.
+
+## Natural language explanations
+
+Both the SHAP and LIME views include a natural language summary generated by Claude (claude-opus-4-5 when the API key is configured). The summary is crafted with farmer-friendly vocabulary: it avoids "t/ha", "LER", "FOHEM", and "R-squared" unless those terms are first explained in plain language.
+
+### What the NLP explanation covers
+
+The explanation follows a two-paragraph format:
+
+1. **First paragraph** — translates the key prediction numbers into practical terms: estimated yield in kilograms for the actual acreage, what the LER value means for land productivity compared to monoculture, and which stress factor was the dominant limiter
+2. **Second paragraph** — one specific, actionable recommendation the farmer can take before the next season to improve the result
+
+### Example output (canopy layer, English)
+
+> Your coconut canopy is predicted to produce approximately 4,800 kg per hectare this season — around 20% above average for this region. The land productivity ratio of 1.82 means your multi-crop system is generating 82% more total food value than if you had grown only coconut on the same land. The main factor limiting your canopy yield is the light extinction coefficient: your k value of 0.63 is blocking more light than the banana and ginger layers below need.
+>
+> Before the next season, prune the lower canopy fronds by 15–20% to reduce the shade fraction from 0.71 to around 0.50. This single change is estimated to increase middle-layer banana yield by 8–12% while keeping coconut yield within 3% of its current value.
+
+### Language support
+
+The NLP explanation respects the `language` parameter passed to `POST /api/nlp/explain-prediction`. Supported languages are English, Tamil, Malayalam, Telugu, Kannada, and Hindi. The model is instructed to respond entirely in the requested language, including crop names and measurement units appropriate for that region.
+
+### Fallback explanation
+
+When the Anthropic API key is not configured, the system generates a template-based explanation using the prediction values directly. The template selects one of three quality tiers based on the system LER and generates a two-sentence summary with a generic action recommendation. The fallback does not support non-English languages.
+
+```python
+# Fallback logic in ml/nlp/llm_advisor.py
+if ler >= 1.5:
+    quality = "excellent"
+    action = "Your farm layout is well-optimised. Focus on soil health..."
+elif ler >= 1.2:
+    quality = "good"
+    action = "Consider reducing root zone competition..."
+else:
+    quality = "fair"
+    action = "Review your crop spacing..."
+```
+
+### Actionable recommendations
+
+Below the NLP summary, the explain view always displays three default action items computed server-side from the dominant FIS stress factor:
+
+| Dominant stress | Default recommendation |
+| --- | --- |
+| light_competition | "Verify canopy pruning schedule to maintain optimal LAI." |
+| nutrient_stress | "Apply targeted fertiliser based on soil test." |
+| water_stress | "Adjust irrigation scheduling." |
+
+These complement the Claude explanation and are always present regardless of API key status.
+
+## SHAP global importance (beeswarm)
+
+In addition to per-prediction explanations, the `FOHEMSHAPExplainer.generate_beeswarm_data` method computes global feature importance as `mean(|shap_values|)` across a dataset. This is accessible via `GET /ml/explain/{prediction_id}` with the `global=true` query parameter and powers the beeswarm-style importance chart in the dashboard's AI tools panel.
+
+## What's next
+
+<CardGroup cols={2}>
+  <Card title="Yield prediction" icon="chart-line" href="/ai-ml/yield-prediction">
+    Run a prediction to generate the prediction ID needed to access explainability.
+  </Card>
+  <Card title="NLP advisor" icon="message" href="/ai-ml/nlp-advisor">
+    Use the Claude advisor to ask follow-up questions about an explanation result in your language.
+  </Card>
+</CardGroup>

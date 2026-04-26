@@ -1,0 +1,139 @@
+---
+title: "MultiSow REST API overview: base URL and endpoints"
+description: "Reference for the MultiSow FastAPI backend: base URL, OpenAPI docs, available endpoint groups, health check, and the standard JSON response format."
+---
+
+The MultiSow backend is a FastAPI service (v2.0.0) that exposes a REST API for crop management, AI farm planning, NLP advisory, and ML prediction. All endpoints return JSON. The service runs on `http://localhost:8001` by default and generates interactive API documentation automatically via OpenAPI.
+
+## Base URL
+
+```
+http://localhost:8001
+```
+
+All endpoint paths are relative to this base. For example, `GET /health` is reached at `http://localhost:8001/health`.
+
+<Note>
+In production, replace `http://localhost:8001` with your deployed domain. The `CORS_ORIGINS` environment variable controls which origins the backend accepts requests from (defaults to `http://localhost:3001,http://localhost:3000`).
+</Note>
+
+## Interactive API documentation
+
+FastAPI generates two interactive documentation UIs automatically. Both reflect the live API without any manual maintenance.
+
+| Path | UI | Description |
+|---|---|---|
+| `/docs` | Swagger UI | Try endpoints directly in the browser with a request builder |
+| `/redoc` | Redoc | Clean, readable reference organized by tag |
+
+The root path (`/`) redirects to `/docs`.
+
+## Health check
+
+Use the health endpoint to verify the backend is running before making requests.
+
+```http
+GET /health
+```
+
+```json
+{
+  "status": "ok",
+  "message": "Backend is running",
+  "version": "2.0.0"
+}
+```
+
+The endpoint also responds to `HEAD /health` for lightweight liveness probes.
+
+## Endpoint groups
+
+The API is organized into five groups. ML endpoints are conditionally mounted — they are available only when the optional ML dependencies (`catboost`, `shap`, `deap`) are installed.
+
+<CardGroup cols={2}>
+  <Card title="Crops" icon="seedling" href="/api/crops">
+    Create and list crop records. Each crop belongs to a stratum layer and carries agronomic data including light requirements, soil compatibility, and expected yield.
+  </Card>
+  <Card title="Plots" icon="map" href="/api/plots">
+    Manage farm plots, assign crops to spatial positions within a plot, and run compatibility analysis to get strategic recommendations.
+  </Card>
+  <Card title="AI planning" icon="brain" href="/api/ai-planning">
+    Generate full multi-tier farm plans from acreage, soil type, budget, and goal. Analyze any crop configuration for compatibility scores and layer-balance warnings.
+  </Card>
+  <Card title="NLP" icon="comments" href="/api/nlp">
+    Claude 4.5-powered natural language endpoints for asking farm questions, multi-turn chat, extracting farm parameters from free text, parsing soil cards, and generating planting advice.
+  </Card>
+  <Card title="ML prediction" icon="chart-line" href="/api/ml-predict">
+    FOHEM yield predictions with per-layer confidence intervals and SHAP feature importance. Available when ML dependencies are installed.
+  </Card>
+  <Card title="ML optimization" icon="sliders" href="/api/ml-optimize">
+    Genetic algorithm and quick-heuristic optimizers for finding Pareto-optimal crop arrangements across yield, profit, risk, and water-use objectives.
+  </Card>
+</CardGroup>
+
+## Standard response format
+
+Successful responses return the resource object directly as JSON. There is no common wrapper envelope.
+
+**Single resource example** (`GET /api/plots/1`):
+
+```json
+{
+  "id": 1,
+  "name": "North Field",
+  "created_at": "2026-03-01T10:00:00",
+  "plot_crops": []
+}
+```
+
+**List resource example** (`GET /api/crops/`):
+
+```json
+[
+  {
+    "id": 1,
+    "name": "Coconut",
+    "stratum_id": 1,
+    "light_requirement": "full_sun",
+    "spacing_m": 7.5,
+    "yield_t_ha": 2.8,
+    "created_at": "2026-03-01T10:00:00",
+    "stratum": {
+      "id": 1,
+      "name": "Overstory"
+    }
+  }
+]
+```
+
+## Error responses
+
+FastAPI returns HTTP 4xx/5xx errors with a `detail` field:
+
+```json
+{
+  "detail": "Plot not found"
+}
+```
+
+Common status codes:
+
+| Code | Meaning |
+|---|---|
+| `400` | Validation error or bad request body |
+| `404` | Resource not found |
+| `422` | Unprocessable entity — Pydantic schema mismatch |
+| `500` | Internal server error |
+
+## Presets shortcut
+
+Two equivalent paths return the six regional preset intercropping models without authentication:
+
+- `GET /presets`
+- `GET /api/presets`
+
+Both return a list of preset objects derived from the crop dataset, useful for seeding a farm designer session.
+
+<Tip>
+The `/docs` Swagger UI lets you expand any endpoint, fill in parameters, and click **Execute** to make a live request against your running backend — no separate HTTP client required.
+</Tip>

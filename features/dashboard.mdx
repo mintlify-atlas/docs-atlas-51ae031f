@@ -1,0 +1,100 @@
+---
+title: "Farm metrics dashboard: KPIs, charts, and AI tools"
+description: "Read the MultiSow dashboard: farm banner, LER and revenue KPI cards, yield trend chart, layer breakdown chart, data health widget, and AI/ML tool links."
+---
+
+The dashboard at `/dashboard` is the central monitoring hub for your farm. It surfaces key performance indicators from the latest FOHEM prediction, renders yield trend and layer breakdown charts, shows data health status, and provides one-click access to all AI and ML tools. A live market price ticker scrolls across the top of the page.
+
+<Note>
+The dashboard displays meaningful data only after you have run at least one yield prediction from the Farm Designer or the dedicated Predict page. Until then, it shows a prompt to open the designer or run a prediction.
+</Note>
+
+## Farm context banner
+
+A banner at the top of the main content area shows which farm is currently active. If a farm profile exists in the session, the banner displays the farm name, acreage, region, soil type, and the selected preset model name. If no farm is set up, the banner shows a link to the onboarding flow.
+
+## KPI cards
+
+Four metric cards appear in a row beneath the farm banner. Each card shows an animated counter value, a trend indicator, a sparkline, and a short description.
+
+<CardGroup cols={2}>
+  <Card title="Farm Area" icon="map">
+    Total cultivated area in acres, sourced from the farm profile. This value does not change unless you update the farm configuration.
+  </Card>
+  <Card title="System LER" icon="layers">
+    Land Equivalent Ratio from the latest prediction. A sparkline traces LER across recent prediction runs. Trend percentage shows improvement since the baseline reading of 1.2.
+  </Card>
+  <Card title="Predicted Yield" icon="trending-up">
+    Total system yield across all four layers in tonnes, from the latest FOHEM prediction. A sparkline and a 12% trend indicator show trajectory over previous runs.
+  </Card>
+  <Card title="Est. Revenue" icon="indian-rupee-sign">
+    Estimated annual revenue in lakhs (₹L), calculated at an average of ₹80/kg for a mixed spice-fruit system. Trend shows 15% growth versus the previous reading.
+  </Card>
+</CardGroup>
+
+<Tip>
+LER values above 1.4 indicate a strong intercropping advantage — the multi-layer system is yielding at least 40% more per unit of land than equivalent monocultures. Values below 1.0 suggest the crops are competing rather than complementing each other.
+</Tip>
+
+## Charts
+
+Two charts appear in a two-column layout below the KPI row.
+
+### Yield trend (area chart)
+
+The left chart occupies two-thirds of the row and plots total yield in tonnes across eight monthly data points (January through August). Each point is derived from prediction results; if no historical predictions exist, the chart uses estimates scaled from your current LER. Hover over any point to see the exact value.
+
+### Yield by layer (bar chart)
+
+The right portion of the row shows a bar chart comparing predicted yield per layer — Canopy, Midstory, Understory, and Groundcover — in tonnes. Each bar uses a distinct color: blue for canopy, green for midstory, amber for understory, and purple for groundcover. This chart helps you identify which layers are underperforming relative to the others.
+
+## AI/ML tools panel
+
+A card adjacent to the yield trend chart provides direct navigation to the five AI and ML tools. Each link shows an icon and label:
+
+<CardGroup cols={1}>
+  <Card title="Yield Prediction" icon="trending-up" href="/ai-ml/yield-prediction">
+    Navigate to `/predict` to run the FOHEM model against detailed per-layer agronomic inputs.
+  </Card>
+  <Card title="Strata Optimizer" icon="bolt" href="/ai-ml/optimizer">
+    Navigate to `/optimize` to run the genetic algorithm optimizer for multi-objective crop arrangement.
+  </Card>
+  <Card title="Farm Designer" icon="layers" href="/features/farm-designer">
+    Navigate to `/designer` to edit your farm layout and re-run predictions.
+  </Card>
+  <Card title="Crops Database" icon="database" href="/features/crops-database">
+    Navigate to `/crops` to browse species data, compatibility scores, and ML-based crop recommendations.
+  </Card>
+  <Card title="Calculator" icon="calculator">
+    Navigate to `/calc` for spacing, irrigation, fertilizer, labor, and ROI calculators.
+  </Card>
+</CardGroup>
+
+## Data health widget
+
+The data health widget appears in the bottom-right quadrant of the dashboard. It connects to the `/ml/data/health/{farm_id}` endpoint and displays three pieces of information:
+
+- **Completeness percentage** — how much of the expected sensor and observation data has been received for your farm ID, shown as a colored progress indicator (green above 80%, yellow 50–80%, red below 50%)
+- **Last updated** — timestamp of the most recent data ingestion event
+- **Farm ID selector** — a dropdown to switch between multiple farm IDs if you are managing more than one site
+
+<Warning>
+Low data completeness (below 50%) reduces FOHEM prediction accuracy. Use the data ingestion endpoints at `/ml/data/ingest/sensor`, `/ml/data/ingest/manual`, or `/ml/data/ingest/climate` to fill gaps before running predictions.
+</Warning>
+
+## Latest prediction summary
+
+When a prediction exists, a collapsible **Latest Prediction Summary** section appears at the bottom of the dashboard. It shows:
+
+- A grid of per-layer prediction cards, each displaying the predicted yield in tonnes/acre for that layer
+- The timestamp of when the prediction was run
+- The geometry recommendation text from the FOHEM model, if one was generated
+
+## Empty state
+
+If your farm profile exists but no predictions have been run yet, the dashboard shows an empty state with two buttons:
+
+- **Open Designer** — navigates to `/designer`
+- **Run Prediction** — navigates to `/predict`
+
+Run at least one prediction from either page to populate the dashboard with live data.

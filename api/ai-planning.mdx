@@ -1,0 +1,301 @@
+---
+title: "AI Planning API: farm plan and configuration analysis"
+description: "MultiSow AI planning endpoints — generate a costed multi-tier farm plan from acreage and budget, or score any crop configuration for stratum balance."
+---
+
+The MultiSow AI planning endpoints implement a deterministic advisor that selects and scores regional intercropping models without requiring an external LLM. `POST /api/ai/plan` matches your farm parameters to one of six preset models, produces a tier-by-tier planting schedule, and calculates a full budget breakdown with revenue projections. `POST /api/ai/analyze` accepts any free-form crop configuration and evaluates stratum balance, returning compatibility scores and targeted recommendations.
+
+## Generate farm plan
+
+Select the best-fit intercropping model for your farm and return a complete planting and budget plan.
+
+```http
+POST /api/ai/plan
+```
+
+The planner filters six regional preset models by soil type, scores each against your goal (`maximize_profit`, `maximize_yield`, or `low_risk`), and ranks by budget feasibility. The highest-scoring model is returned with all data needed to populate the farm designer.
+
+### Request body
+
+<ParamField body="acres" type="number" required>
+  Total farm area in acres. Must be greater than `0`. All plant counts and budget figures are scaled to this value.
+</ParamField>
+
+<ParamField body="soil_type" type="string" required>
+  Soil classification for your farm. Common values: `laterite`, `black`, `red`, `alluvial`. When no preset matches exactly, the highest overall scorer is used.
+</ParamField>
+
+<ParamField body="budget_inr" type="number" required>
+  Total setup budget in Indian Rupees (INR). Must be greater than `0`. The planner uses this to calculate feasibility and flag budget-tight scenarios.
+</ParamField>
+
+<ParamField body="goal" type="string">
+  Optimization goal for scoring candidate models. One of:
+  - `maximize_profit` (default) — weights revenue potential highest
+  - `maximize_yield` — weights crop yield volume highest
+  - `low_risk` — favours beginner-difficulty models with lower establishment costs
+</ParamField>
+
+<ParamField body="region" type="string">
+  Optional geographic region hint (e.g., `"Wayanad"`, `"Karnataka"`). Not used in the scoring logic currently but stored for future filtering.
+</ParamField>
+
+### Response
+
+<ResponseField name="recommended_model_id" type="string">
+  Slug identifier of the selected preset model (e.g., `"wayanad-classic"`, `"karnataka-spice"`).
+</ResponseField>
+
+<ResponseField name="recommended_model_name" type="string">
+  Human-readable name of the selected model (e.g., `"Wayanad Classic"`).
+</ResponseField>
+
+<ResponseField name="why_this_plan" type="array">
+  List of plain-English strings explaining the selection. Each string covers one factor: soil match, budget fit, budget-tightness advice, goal alignment, or how to apply the plan to the designer.
+</ResponseField>
+
+<ResponseField name="tiers" type="array">
+  Planting schedule broken down by vertical layer, with plant counts scaled to your acreage.
+
+  <Expandable title="tiers item fields">
+    <ResponseField name="tier" type="string">
+      Layer name: `"Overstory"`, `"Middle"`, `"Understory"`, or `"Vertical"`.
+    </ResponseField>
+    <ResponseField name="crop" type="string">
+      Crop name for this tier (e.g., `"Coconut Palm"`, `"Black Pepper"`).
+    </ResponseField>
+    <ResponseField name="spacing" type="number">
+      Recommended spacing value. Unit depends on `spacing_unit`. May be `null` for vertical climbers where `spacing` means plants per host tree.
+    </ResponseField>
+    <ResponseField name="spacing_unit" type="string">
+      Unit for the spacing value: `"m"` (metres) for Overstory, Middle, and Understory layers; `"cm"` for Understory root crops; `"per tree"` for Vertical climbers.
+    </ResponseField>
+    <ResponseField name="count" type="integer">
+      Total plant count for this tier, scaled from the base model acreage to your requested acreage.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="budget_breakdown" type="object">
+  Itemised cost estimate in INR, scaled to your acreage and adjusted for model difficulty.
+
+  <Expandable title="budget_breakdown fields">
+    <ResponseField name="saplings_and_seeds" type="number">
+      Estimated cost for planting material (saplings, seeds, rhizomes) in INR.
+    </ResponseField>
+    <ResponseField name="irrigation_and_plumbing" type="number">
+      Estimated cost for irrigation infrastructure and plumbing in INR.
+    </ResponseField>
+    <ResponseField name="labor_and_tools" type="number">
+      Estimated cost for labor and tools during establishment in INR.
+    </ResponseField>
+    <ResponseField name="soil_amendments" type="number">
+      Estimated cost for compost, fertiliser, and soil conditioning in INR.
+    </ResponseField>
+    <ResponseField name="contingency" type="number">
+      12% contingency buffer applied to the sum of all other cost categories, in INR.
+    </ResponseField>
+    <ResponseField name="total" type="number">
+      Sum of all cost categories including contingency, in INR.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="expected_annual_revenue_range_inr" type="array">
+  Two-element array `[low, high]` representing the expected annual revenue range in INR, scaled to your acreage. Low is 85% of the midpoint; high is 115%.
+</ResponseField>
+
+<ResponseField name="expected_annual_yield_note" type="string">
+  Plain-English note explaining how the yield estimate was derived and scaled.
+</ResponseField>
+
+<ResponseField name="apply_payload" type="object">
+  A ready-to-use payload compatible with the farm designer's model-apply flow. Pass this object to the frontend designer to instantly pre-populate the strata layout.
+
+  <Expandable title="apply_payload fields">
+    <ResponseField name="id" type="string">
+      Model slug identifier.
+    </ResponseField>
+    <ResponseField name="name" type="string">
+      Model display name.
+    </ResponseField>
+    <ResponseField name="soilType" type="string">
+      Soil type from the selected preset.
+    </ResponseField>
+    <ResponseField name="acres" type="number">
+      Acreage as submitted in the request.
+    </ResponseField>
+    <ResponseField name="cropSchedule" type="object">
+      Per-layer crop schedule object with `overstory`, `middle`, `understory`, and `vertical` keys, each containing crop name, spacing, and base plant counts.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:8001/api/ai/plan \
+  -H "Content-Type: application/json" \
+  -d '{
+    "acres": 2.0,
+    "soil_type": "laterite",
+    "budget_inr": 300000,
+    "goal": "maximize_profit"
+  }'
+```
+
+```json
+{
+  "recommended_model_id": "wayanad-classic",
+  "recommended_model_name": "Wayanad Classic",
+  "why_this_plan": [
+    "Soil match: optimized for laterite soil.",
+    "Budget fit: estimated setup cost ₹184,800 vs your budget ₹300,000.",
+    "Goal alignment: tuned for 'Beginner' difficulty and your goal preference.",
+    "Plan output includes an 'Apply to Strata' payload so you can instantly load the plan into the designer."
+  ],
+  "tiers": [
+    {
+      "tier": "Overstory",
+      "crop": "Coconut Palm",
+      "spacing": 8,
+      "spacing_unit": "m",
+      "count": 146
+    },
+    {
+      "tier": "Middle",
+      "crop": "Banana",
+      "spacing": 3,
+      "spacing_unit": "m",
+      "count": 900
+    },
+    {
+      "tier": "Understory",
+      "crop": "Turmeric",
+      "spacing": 50,
+      "spacing_unit": "cm",
+      "count": 45000
+    },
+    {
+      "tier": "Vertical",
+      "crop": "Black Pepper",
+      "spacing": 2,
+      "spacing_unit": "per tree",
+      "count": 292
+    }
+  ],
+  "budget_breakdown": {
+    "saplings_and_seeds": 66500.0,
+    "irrigation_and_plumbing": 50000.0,
+    "labor_and_tools": 38000.0,
+    "soil_amendments": 24000.0,
+    "contingency": 21300.0,
+    "total": 199800.0
+  },
+  "expected_annual_revenue_range_inr": [1147500.0, 1552500.0],
+  "expected_annual_yield_note": "Yield is estimated from the selected research model (390 Quintals) and scaled to your acreage.",
+  "apply_payload": {
+    "id": "wayanad-classic",
+    "name": "Wayanad Classic",
+    "soilType": "laterite",
+    "acres": 2.0,
+    "cropSchedule": {
+      "overstory": {"crop": "Coconut Palm", "spacing": 8, "plants": 146},
+      "middle": {"crop": "Banana", "spacing": 3, "plants": 900},
+      "understory": {"crop": "Turmeric", "spacing": 50, "plants": 45000},
+      "vertical": {"crop": "Black Pepper", "perTree": 2, "total": 292}
+    }
+  }
+}
+```
+
+---
+
+## Analyze configuration
+
+Evaluate a free-form crop configuration for stratum balance and compatibility. Unlike `POST /api/ai/plan`, this endpoint does not require acreage or budget — it accepts any crop list and returns an immediate analysis.
+
+```http
+POST /api/ai/analyze
+```
+
+### Request body
+
+<ParamField body="name" type="string">
+  Optional label for the configuration being analyzed (e.g., `"My test layout"`).
+</ParamField>
+
+<ParamField body="crops" type="array" required>
+  List of crop objects to analyze. At least one entry is expected.
+
+  <Expandable title="crops item fields">
+    <ParamField body="name" type="string" required>
+      Crop display name (e.g., `"Coconut Palm"`).
+    </ParamField>
+    <ParamField body="stratum" type="string" required>
+      Stratum layer for this crop. Must be one of `"Overstory"`, `"Middle"`, `"Understory"`, or `"Vertical"` for the advisor to count it correctly.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+### Response
+
+<ResponseField name="status" type="string">
+  `"success"` when analysis completes.
+</ResponseField>
+
+<ResponseField name="counts" type="object">
+  Crop counts per stratum layer.
+
+  <Expandable title="counts fields">
+    <ResponseField name="overstory" type="integer">
+      Number of crops in the Overstory stratum.
+    </ResponseField>
+    <ResponseField name="middle" type="integer">
+      Number of crops in the Middle stratum.
+    </ResponseField>
+    <ResponseField name="understory" type="integer">
+      Number of crops in the Understory stratum.
+    </ResponseField>
+    <ResponseField name="vertical" type="integer">
+      Number of crops in the Vertical stratum.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="advice" type="string">
+  Markdown-formatted analysis with architecture classification and numbered strategic recommendations.
+</ResponseField>
+
+<ResponseField name="compatibility_score" type="integer">
+  Score from 0 to 100. Reduced by 20 points for each detected structural issue (e.g., more than two Overstory crops).
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:8001/api/ai/analyze \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Spice garden draft",
+    "crops": [
+      {"name": "Silver Oak", "stratum": "Overstory"},
+      {"name": "Cardamom", "stratum": "Understory"},
+      {"name": "Vanilla", "stratum": "Vertical"}
+    ]
+  }'
+```
+
+```json
+{
+  "status": "success",
+  "counts": {
+    "overstory": 1,
+    "middle": 0,
+    "understory": 1,
+    "vertical": 1
+  },
+  "advice": "AI Analysis Result:\n- Architecture: Partial Multi-Tier\n- Components: 1 Overstory, 0 Middle, 1 Understory, 1 Vertical\n\n**Strategic Recommendations:**\n🌱 **Fill the Gap**: Your Middle layer is empty. Adding Banana or Papaya can significantly increase your yield per unit area.",
+  "compatibility_score": 100
+}
+```

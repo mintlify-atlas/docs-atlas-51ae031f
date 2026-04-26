@@ -1,81 +1,107 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
-icon: 'rocket'
+title: "Get started with MultiSow in 5 minutes"
+description: "Clone the repository, install Python and Node.js dependencies, start the backend and frontend, and open the interactive farm designer in your browser."
 ---
 
-## Get started in three steps
+MultiSow is a full-stack agricultural platform for designing stratified intercropping systems. This page walks you through cloning the repository, installing dependencies, configuring your environment, and reaching the designer — the fastest path to a working local instance.
 
-Get your documentation site running locally and make your first customization.
+<Steps>
+  <Step title="Clone the repository">
+    Clone the MultiSow repository and enter the project directory.
 
-### Step 1: Set up your local environment
+    ```bash terminal
+    git clone https://github.com/Jashudhar-K/multisow.git
+    cd multisow
+    ```
+  </Step>
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+  <Step title="Install dependencies">
+    Install both Python and Node.js dependencies. Python powers the FastAPI backend and ML pipeline; Node.js runs the Next.js frontend.
 
-### Step 2: Deploy your changes
+    <CodeGroup>
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    ```bash Python
+    pip install -r requirements.txt
+    ```
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    ```bash Node.js
+    npm install
+    ```
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    </CodeGroup>
 
-### Step 3: Go live
+    <Tip>
+      Run both commands from the project root. Install Python packages first so the backend is ready before you start the full stack.
+    </Tip>
+  </Step>
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+  <Step title="Configure your environment">
+    Copy the environment template and open it in your editor.
 
-## Next steps
+    ```bash terminal
+    cp .env.example .env
+    ```
 
-Now that you have your docs running, explore these key features:
+    The only value you must set before the first run is `ANTHROPIC_API_KEY` if you want the NLP advisor. Everything else has working defaults for local development.
+
+    ```bash .env
+    ANTHROPIC_API_KEY=your_key_here
+    ```
+
+    <Note>
+      The default `.env.example` points the backend at `http://localhost:8001` and the frontend at `http://localhost:3001`. Do not change these unless you are running services on different ports.
+    </Note>
+  </Step>
+
+  <Step title="Start the application">
+    Launch the backend and frontend together using the platform launcher or the npm script.
+
+    <CodeGroup>
+
+    ```bash macOS / Linux
+    chmod +x run.sh && ./run.sh
+    ```
+
+    ```bash npm (any platform)
+    npm run dev:all
+    ```
+
+    </CodeGroup>
+
+    The launcher waits until both services respond before printing "Server ready". On macOS and Linux it also opens your default browser automatically.
+
+    <Tip>
+      To run services in separate terminal windows for easier log reading, use `npm run backend` in one terminal and `npm run dev` in another.
+    </Tip>
+  </Step>
+
+  <Step title="Open the designer">
+    Once both services are running, open the interactive farm designer in your browser.
+
+    | Service | URL |
+    | --- | --- |
+    | Frontend | `http://localhost:3001` |
+    | Farm designer | `http://localhost:3001/designer` |
+    | Backend API docs | `http://localhost:8001/docs` |
+    | Backend health check | `http://localhost:8001/health` |
+
+    Navigate to `http://localhost:3001/designer` to start placing crops across canopy, middle, understory, and root strata layers.
+  </Step>
+</Steps>
+
+## What's next
 
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Installation guide" icon="wrench" href="/installation">
+    Set up a Python virtual environment, configure optional ML dependencies, and explore the Docker Compose stack.
+  </Card>
+  <Card title="3D farm designer" icon="draw-polygon" href="/features/farm-designer">
+    Learn the drawing tools, strata layers, and preset farm models available in the designer.
+  </Card>
+  <Card title="AI & ML overview" icon="brain" href="/ai-ml/fohem-overview">
+    Understand the FOHEM hybrid ensemble model powering yield prediction and optimization.
+  </Card>
+  <Card title="API reference" icon="code" href="/api/overview">
+    Explore all REST endpoints for crops, plots, AI planning, and ML prediction.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

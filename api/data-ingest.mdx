@@ -1,0 +1,440 @@
+---
+title: 'Data Ingestion API: Sensors, Manual, and Climate'
+description: 'Push IoT sensor batches, manual field observations, and NASA POWER climate records into MultiSow, then check per-farm data health and feature completeness.'
+keywords: ['data ingestion', 'sensor data', 'InfluxDB', 'climate data', 'data health', 'farm data', 'IoT']
+---
+
+MultiSow maintains a feature store that feeds the FOHEM prediction and training pipelines. This page documents the four ingestion endpoints that populate that store — IoT sensor batches written to InfluxDB, manual field observations for farms without sensors, climate records fetched from NASA POWER, and a health check endpoint that reports data completeness per farm so you can identify gaps before triggering a training run.
+
+---
+
+## POST /ml/data/ingest/sensor
+
+Ingest a batch of IoT sensor readings for a specific farm. Readings are validated, cleaned, and written to InfluxDB time-series storage. The `farm_id` field in the request body scopes all readings to the correct farm partition in the feature store.
+
+### Request body
+
+<ParamField body="farm_id" type="string" required>
+  Unique farm identifier. All readings in this batch are associated with this farm.
+</ParamField>
+
+<ParamField body="readings" type="object[]" required>
+  List of sensor reading objects. Each object is a free-form dictionary that must include at minimum a `timestamp` (ISO 8601 string) and at least one sensor measurement. Recognised field names map directly to `LayerInput` features (e.g., `soil_N`, `VWC`, `GDD`).
+
+  <Expandable title="Recommended reading fields">
+    <ParamField body="timestamp" type="string" required>
+      ISO 8601 UTC timestamp of the reading (e.g., `"2026-04-26T06:00:00Z"`).
+    </ParamField>
+
+    <ParamField body="layer" type="string">
+      Stratum the sensor belongs to: `canopy`, `middle`, `understory`, or `belowground`.
+    </ParamField>
+
+    <ParamField body="VWC" type="number">
+      Volumetric water content measured by a soil moisture sensor, in cm³/cm³.
+    </ParamField>
+
+    <ParamField body="soil_N" type="number">
+      Soil nitrogen reading in mg/kg.
+    </ParamField>
+
+    <ParamField body="soil_P" type="number">
+      Soil phosphorus reading in mg/kg.
+    </ParamField>
+
+    <ParamField body="soil_K" type="number">
+      Soil potassium reading in cmol/kg.
+    </ParamField>
+
+    <ParamField body="soil_pH" type="number">
+      Soil pH reading.
+    </ParamField>
+
+    <ParamField body="rainfall_7d" type="number">
+      Cumulative rainfall in the past 7 days, in mm.
+    </ParamField>
+
+    <ParamField body="solar_elevation_deg" type="number">
+      Solar elevation angle at the time of reading, in degrees.
+    </ParamField>
+
+    <ParamField body="GDD" type="number">
+      Accumulated growing degree days at the time of reading.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+### Response
+
+<ResponseField name="ingest_id" type="string" required>
+  UUID for this ingestion batch. Store it for audit and replay purposes.
+</ResponseField>
+
+<ResponseField name="status" type="string" required>
+  Acceptance status. Always `accepted` on a `200` response; individual record failures are logged server-side without blocking the batch.
+</ResponseField>
+
+<ResponseField name="records_processed" type="number" required>
+  Number of records written to the feature store from this batch.
+</ResponseField>
+
+<ResponseField name="timestamp" type="string" required>
+  ISO 8601 UTC timestamp of when the batch was accepted.
+</ResponseField>
+
+### Examples
+
+<CodeGroup>
+
+```bash cURL
+curl --request POST \
+  --url https://api.multisow.app/ml/data/ingest/sensor \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "farm_id": "farm-wayanad-001",
+    "readings": [
+      {
+        "timestamp": "2026-04-26T06:00:00Z",
+        "layer": "belowground",
+        "VWC": 0.29,
+        "soil_N": 215,
+        "soil_P": 27,
+        "soil_K": 158,
+        "soil_pH": 6.3,
+        "GDD": 3120,
+        "rainfall_7d": 38
+      },
+      {
+        "timestamp": "2026-04-26T12:00:00Z",
+        "layer": "canopy",
+        "solar_elevation_deg": 62,
+        "GDD": 3122
+      }
+    ]
+  }'
+```
+
+```python Python
+import requests
+from datetime import datetime, timezone
+
+readings = [
+    {
+        "timestamp": "2026-04-26T06:00:00Z",
+        "layer": "belowground",
+        "VWC": 0.29,
+        "soil_N": 215,
+        "soil_P": 27,
+        "soil_K": 158,
+        "soil_pH": 6.3,
+        "GDD": 3120,
+        "rainfall_7d": 38,
+    },
+    {
+        "timestamp": "2026-04-26T12:00:00Z",
+        "layer": "canopy",
+        "solar_elevation_deg": 62,
+        "GDD": 3122,
+    },
+]
+
+response = requests.post(
+    "https://api.multisow.app/ml/data/ingest/sensor",
+    json={"farm_id": "farm-wayanad-001", "readings": readings},
+)
+data = response.json()
+print(f"Ingested {data['records_processed']} records, ID: {data['ingest_id']}")
+```
+
+</CodeGroup>
+
+<ResponseExample>
+
+```json 200
+{
+  "ingest_id": "e4a72c91-8b3f-4d60-a1c5-2f9e6d4b8a31",
+  "status": "accepted",
+  "records_processed": 2,
+  "timestamp": "2026-04-26T12:04:17.329Z"
+}
+```
+
+</ResponseExample>
+
+---
+
+## POST /ml/data/ingest/manual
+
+Record manually collected field observations for farms that do not have IoT sensors. This endpoint accepts the same free-form reading structure as the sensor endpoint and is designed for mobile data collection workflows.
+
+### Request body
+
+<ParamField body="farm_id" type="string" required>
+  Unique farm identifier.
+</ParamField>
+
+<ParamField body="readings" type="object[]" required>
+  List of manual observation objects. Each object should include a `timestamp`, a `layer`, and any relevant field measurements. The same recommended fields documented for sensor ingestion apply here.
+</ParamField>
+
+### Response
+
+Same schema as `POST /ml/data/ingest/sensor`: `ingest_id`, `status`, `records_processed`, and `timestamp`.
+
+### Examples
+
+<CodeGroup>
+
+```bash cURL
+curl --request POST \
+  --url https://api.multisow.app/ml/data/ingest/manual \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "farm_id": "farm-karnataka-002",
+    "readings": [
+      {
+        "timestamp": "2026-04-25T09:30:00Z",
+        "layer": "understory",
+        "crop_species": "cardamom",
+        "canopy_height_m": 1.4,
+        "LAI": 3.1,
+        "shade_fraction": 0.55,
+        "soil_pH": 5.9,
+        "VWC": 0.33
+      }
+    ]
+  }'
+```
+
+```python Python
+import requests
+
+response = requests.post(
+    "https://api.multisow.app/ml/data/ingest/manual",
+    json={
+        "farm_id": "farm-karnataka-002",
+        "readings": [
+            {
+                "timestamp": "2026-04-25T09:30:00Z",
+                "layer": "understory",
+                "crop_species": "cardamom",
+                "canopy_height_m": 1.4,
+                "LAI": 3.1,
+                "shade_fraction": 0.55,
+                "soil_pH": 5.9,
+                "VWC": 0.33,
+            }
+        ],
+    },
+)
+print(response.json())
+```
+
+</CodeGroup>
+
+<ResponseExample>
+
+```json 200
+{
+  "ingest_id": "f1b93d72-4a0e-4c8b-92d7-6e3f5c1a9b44",
+  "status": "accepted",
+  "records_processed": 1,
+  "timestamp": "2026-04-26T10:21:05.112Z"
+}
+```
+
+</ResponseExample>
+
+---
+
+## POST /ml/data/ingest/climate
+
+Fetch historical and forecast climate data from NASA POWER for a specific farm location and date range, then store it in the feature store. When a `_climate_ingester` dependency is configured, the data is fetched synchronously and the response reflects what was written. Otherwise, the request is queued for a background fetch.
+
+### Request body
+
+<ParamField body="farm_id" type="string" required>
+  Unique farm identifier. The fetched climate records are associated with this farm in the feature store.
+</ParamField>
+
+<ParamField body="lat" type="number" required>
+  Latitude of the farm in decimal degrees (e.g., `11.8745` for Wayanad, Kerala).
+</ParamField>
+
+<ParamField body="lon" type="number" required>
+  Longitude of the farm in decimal degrees (e.g., `76.0519` for Wayanad, Kerala).
+</ParamField>
+
+<ParamField body="start_date" type="string" required>
+  Start date for the historical climate window in `YYYY-MM-DD` format.
+</ParamField>
+
+<ParamField body="end_date" type="string" required>
+  End date for the historical climate window in `YYYY-MM-DD` format.
+</ParamField>
+
+### Response
+
+<ResponseField name="ingest_id" type="string" required>
+  UUID for this climate ingestion request.
+</ResponseField>
+
+<ResponseField name="status" type="string" required>
+  `accepted` in all cases. If the climate ingester is configured and the fetch succeeds, additional fields from the ingester result are merged into this response.
+</ResponseField>
+
+<ResponseField name="message" type="string">
+  Present when the climate ingester is not configured. Value: `"Climate data queued for background fetch."`.
+</ResponseField>
+
+<ResponseField name="timestamp" type="string">
+  ISO 8601 UTC timestamp of when the request was accepted.
+</ResponseField>
+
+### Examples
+
+<CodeGroup>
+
+```bash cURL
+curl --request POST \
+  --url https://api.multisow.app/ml/data/ingest/climate \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "farm_id": "farm-wayanad-001",
+    "lat": 11.8745,
+    "lon": 76.0519,
+    "start_date": "2026-01-01",
+    "end_date": "2026-04-25"
+  }'
+```
+
+```python Python
+import requests
+
+response = requests.post(
+    "https://api.multisow.app/ml/data/ingest/climate",
+    json={
+        "farm_id": "farm-wayanad-001",
+        "lat": 11.8745,
+        "lon": 76.0519,
+        "start_date": "2026-01-01",
+        "end_date": "2026-04-25",
+    },
+)
+print(response.json())
+```
+
+</CodeGroup>
+
+<ResponseExample>
+
+```json 200
+{
+  "ingest_id": "d8e21f54-9c6a-4b72-b3f8-7a1d4e5c9f02",
+  "status": "accepted",
+  "message": "Climate data queued for background fetch.",
+  "timestamp": "2026-04-26T08:55:00.241Z"
+}
+```
+
+</ResponseExample>
+
+---
+
+## GET /ml/data/health/{farm_id}
+
+Return a data completeness and quality report for a specific farm. Use this endpoint before triggering a training run to verify that sufficient sensor, manual, or climate data is available. The response is sourced from the feature store's `health_report` method; when the store is not configured, a zero-filled report is returned.
+
+### Path parameters
+
+<ParamField path="farm_id" type="string" required>
+  Unique farm identifier to query. Defaults to `farm-001` when called with an empty string.
+</ParamField>
+
+### Response
+
+<ResponseField name="farm_id" type="string" required>
+  Echo of the queried farm identifier.
+</ResponseField>
+
+<ResponseField name="sensor_coverage" type="number" required>
+  Fraction of expected sensor readings that are present, in the range `[0.0, 1.0]`. A value of `0.0` means no sensor data has been ingested; `1.0` means full coverage for the configured sensor schedule.
+</ResponseField>
+
+<ResponseField name="feature_completeness" type="number" required>
+  Fraction of the required model input features that have at least one value on record, in the range `[0.0, 1.0]`. Values below `0.5` typically indicate the model will fall back to the physics heuristic.
+</ResponseField>
+
+<ResponseField name="training_samples" type="number" required>
+  Total number of labelled training samples available for this farm across all layers.
+</ResponseField>
+
+<ResponseField name="last_updated" type="string">
+  ISO 8601 UTC timestamp of the most recent ingestion event. `null` if no data has been ingested yet.
+</ResponseField>
+
+<ResponseField name="missing_pct" type="object">
+  Map of feature name to the percentage of records where that feature is missing (e.g., `{"VWC": 12.5, "soil_P": 0.0}`). Present when the feature store returns a full `health_report`.
+</ResponseField>
+
+<ResponseField name="temporal_coverage" type="object">
+  Map of layer name to the date range covered by ingested data (e.g., `{"canopy": "2026-01-01/2026-04-25"}`). Present when the feature store returns a full `health_report`.
+</ResponseField>
+
+<ResponseField name="quality_score" type="number">
+  Composite data quality score in the range `[0.0, 1.0]` computed by the feature store. Combines completeness, temporal regularity, and outlier rate. Present when the feature store returns a full `health_report`.
+</ResponseField>
+
+### Examples
+
+<CodeGroup>
+
+```bash cURL
+curl --request GET \
+  --url 'https://api.multisow.app/ml/data/health/farm-wayanad-001'
+```
+
+```python Python
+import requests
+
+farm_id = "farm-wayanad-001"
+response = requests.get(
+    f"https://api.multisow.app/ml/data/health/{farm_id}"
+)
+report = response.json()
+
+if report["feature_completeness"] < 0.5:
+    print("Warning: insufficient data for FOHEM training — heuristic mode will be used.")
+else:
+    print(f"Quality score: {report.get('quality_score', 'n/a')}")
+    print(f"Training samples: {report['training_samples']}")
+```
+
+</CodeGroup>
+
+<ResponseExample>
+
+```json 200
+{
+  "farm_id": "farm-wayanad-001",
+  "sensor_coverage": 0.83,
+  "feature_completeness": 0.91,
+  "training_samples": 1240,
+  "last_updated": "2026-04-26T12:04:17Z",
+  "missing_pct": {
+    "VWC": 4.2,
+    "soil_P": 0.0,
+    "rainfall_7d": 8.1,
+    "solar_elevation_deg": 0.0
+  },
+  "temporal_coverage": {
+    "canopy": "2026-01-01/2026-04-25",
+    "middle": "2026-01-15/2026-04-25",
+    "understory": "2026-02-01/2026-04-25",
+    "belowground": "2026-01-01/2026-04-25"
+  },
+  "quality_score": 0.88
+}
+```
+
+</ResponseExample>

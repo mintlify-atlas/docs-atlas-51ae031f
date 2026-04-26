@@ -1,0 +1,353 @@
+---
+title: "Plots API: manage plots and run stratification analysis"
+description: "MultiSow plot endpoints — create a plot, fetch it with assigned crops, place a crop at a position, or run the AI stratification compatibility analyzer."
+---
+
+Plots are the spatial containers in MultiSow where you arrange crops at specific coordinates. Each plot holds a list of `PlotCrop` records that bind a crop to an `(x, y)` position. This page covers all four plot endpoints: creating a plot, reading a plot with its assigned crops, adding a crop to a plot, and running the AI analysis that checks layer balance and returns strategic recommendations.
+
+## Create plot
+
+Create a new named plot. The plot starts empty — add crops to it using the `POST /api/plots/{plot_id}/crops` endpoint.
+
+```http
+POST /api/plots/
+```
+
+### Request body
+
+<ParamField body="name" type="string" required>
+  Display name for the plot (e.g., `"North Field"`, `"Spice Garden Block A"`).
+</ParamField>
+
+### Response
+
+<ResponseField name="id" type="integer">
+  Auto-assigned primary key for the new plot.
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  Plot name as stored.
+</ResponseField>
+
+<ResponseField name="created_at" type="string">
+  ISO 8601 creation timestamp assigned by the server.
+</ResponseField>
+
+<ResponseField name="plot_crops" type="array">
+  Always an empty array `[]` for a newly created plot.
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:8001/api/plots/ \
+  -H "Content-Type: application/json" \
+  -d '{"name": "North Field"}'
+```
+
+```json
+{
+  "id": 1,
+  "name": "North Field",
+  "created_at": "2026-04-26T09:00:00",
+  "plot_crops": []
+}
+```
+
+---
+
+## Get plot
+
+Retrieve a single plot by its ID, including all crops assigned to it with their full crop and stratum records.
+
+```http
+GET /api/plots/{plot_id}
+```
+
+### Path parameters
+
+<ParamField path="plot_id" type="integer" required>
+  The numeric ID of the plot to retrieve.
+</ParamField>
+
+### Response
+
+<ResponseField name="id" type="integer">
+  Primary key of the plot.
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  Display name of the plot.
+</ResponseField>
+
+<ResponseField name="created_at" type="string">
+  ISO 8601 creation timestamp.
+</ResponseField>
+
+<ResponseField name="plot_crops" type="array">
+  List of crop placement records assigned to this plot.
+
+  <Expandable title="plot_crops item fields">
+    <ResponseField name="id" type="integer">
+      Primary key of the plot–crop association record.
+    </ResponseField>
+    <ResponseField name="plot_id" type="integer">
+      ID of the parent plot.
+    </ResponseField>
+    <ResponseField name="crop_id" type="integer">
+      ID of the assigned crop.
+    </ResponseField>
+    <ResponseField name="x_position" type="number">
+      Horizontal coordinate of this crop instance within the plot (metres from origin).
+    </ResponseField>
+    <ResponseField name="y_position" type="number">
+      Vertical coordinate of this crop instance within the plot (metres from origin).
+    </ResponseField>
+    <ResponseField name="crop" type="object">
+      Full crop record for the assigned crop, including stratum.
+
+      <Expandable title="crop fields">
+        <ResponseField name="id" type="integer">
+          Crop primary key.
+        </ResponseField>
+        <ResponseField name="name" type="string">
+          Crop display name.
+        </ResponseField>
+        <ResponseField name="stratum_id" type="integer">
+          Stratum foreign key.
+        </ResponseField>
+        <ResponseField name="light_requirement" type="string">
+          Light requirement category.
+        </ResponseField>
+        <ResponseField name="soil_type_compatibility" type="array">
+          Compatible soil types, or `null`.
+        </ResponseField>
+        <ResponseField name="intercrop_layer" type="string">
+          Canopy position, or `null`.
+        </ResponseField>
+        <ResponseField name="spacing_m" type="number">
+          Recommended spacing in metres, or `null`.
+        </ResponseField>
+        <ResponseField name="yield_t_ha" type="number">
+          Expected yield in t/ha, or `null`.
+        </ResponseField>
+        <ResponseField name="created_at" type="string">
+          ISO 8601 creation timestamp for the crop record.
+        </ResponseField>
+        <ResponseField name="stratum" type="object">
+          Stratum layer object (`id`, `name`, `description`), or `null`.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Example
+
+```bash
+curl http://localhost:8001/api/plots/1
+```
+
+```json
+{
+  "id": 1,
+  "name": "North Field",
+  "created_at": "2026-04-26T09:00:00",
+  "plot_crops": [
+    {
+      "id": 3,
+      "plot_id": 1,
+      "crop_id": 1,
+      "x_position": 0.0,
+      "y_position": 0.0,
+      "crop": {
+        "id": 1,
+        "name": "Coconut Palm",
+        "stratum_id": 1,
+        "light_requirement": "High",
+        "soil_type_compatibility": ["laterite"],
+        "intercrop_layer": "canopy",
+        "spacing_m": 8.0,
+        "yield_t_ha": 2.8,
+        "created_at": "2026-03-01T10:00:00",
+        "stratum": {
+          "id": 1,
+          "name": "Overstory",
+          "description": null
+        }
+      }
+    }
+  ]
+}
+```
+
+Returns HTTP 404 with `{"detail": "Plot not found"}` if no plot exists for the given ID.
+
+---
+
+## Add crop to plot
+
+Place a crop at a specific `(x, y)` coordinate within a plot. The same crop can be placed multiple times at different positions.
+
+```http
+POST /api/plots/{plot_id}/crops
+```
+
+### Path parameters
+
+<ParamField path="plot_id" type="integer" required>
+  The numeric ID of the plot to add the crop to.
+</ParamField>
+
+### Request body
+
+<ParamField body="crop_id" type="integer" required>
+  ID of the crop to place. Must reference an existing crop record.
+</ParamField>
+
+<ParamField body="x_position" type="number" required>
+  Horizontal coordinate for this crop instance within the plot, in metres from the plot origin.
+</ParamField>
+
+<ParamField body="y_position" type="number" required>
+  Vertical coordinate for this crop instance within the plot, in metres from the plot origin.
+</ParamField>
+
+### Response
+
+Returns the new `PlotCrop` association record, including the full nested `crop` object.
+
+<ResponseField name="id" type="integer">
+  Primary key of the new plot–crop association.
+</ResponseField>
+
+<ResponseField name="plot_id" type="integer">
+  ID of the plot the crop was added to.
+</ResponseField>
+
+<ResponseField name="crop_id" type="integer">
+  ID of the placed crop.
+</ResponseField>
+
+<ResponseField name="x_position" type="number">
+  X coordinate as provided.
+</ResponseField>
+
+<ResponseField name="y_position" type="number">
+  Y coordinate as provided.
+</ResponseField>
+
+<ResponseField name="crop" type="object">
+  Full crop record for the placed crop. See [Get plot](#get-plot) for the full field list.
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:8001/api/plots/1/crops \
+  -H "Content-Type: application/json" \
+  -d '{
+    "crop_id": 2,
+    "x_position": 4.0,
+    "y_position": 0.0
+  }'
+```
+
+```json
+{
+  "id": 4,
+  "plot_id": 1,
+  "crop_id": 2,
+  "x_position": 4.0,
+  "y_position": 0.0,
+  "crop": {
+    "id": 2,
+    "name": "Banana",
+    "stratum_id": 2,
+    "light_requirement": "Medium",
+    "soil_type_compatibility": null,
+    "intercrop_layer": "midstory",
+    "spacing_m": 3.0,
+    "yield_t_ha": 25.0,
+    "created_at": "2026-03-01T10:05:00",
+    "stratum": {
+      "id": 2,
+      "name": "Middle",
+      "description": null
+    }
+  }
+}
+```
+
+---
+
+## Analyze plot
+
+Run the AI stratification advisor on a saved plot. The advisor counts crops by stratum, checks for layer imbalances, and returns targeted recommendations plus a compatibility score.
+
+```http
+GET /api/plots/{plot_id}/analyze
+```
+
+### Path parameters
+
+<ParamField path="plot_id" type="integer" required>
+  The numeric ID of the plot to analyze.
+</ParamField>
+
+### Response
+
+<ResponseField name="status" type="string">
+  `"success"` when analysis completes, or `"error"` if the plot is not found.
+</ResponseField>
+
+<ResponseField name="counts" type="object">
+  Crop counts broken down by stratum layer.
+
+  <Expandable title="counts fields">
+    <ResponseField name="overstory" type="integer">
+      Number of crops assigned to the Overstory stratum.
+    </ResponseField>
+    <ResponseField name="middle" type="integer">
+      Number of crops assigned to the Middle stratum.
+    </ResponseField>
+    <ResponseField name="understory" type="integer">
+      Number of crops assigned to the Understory stratum.
+    </ResponseField>
+    <ResponseField name="vertical" type="integer">
+      Number of crops assigned to the Vertical stratum (climbers).
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="advice" type="string">
+  Markdown-formatted analysis result. Includes architecture classification (Full or Partial Multi-Tier), layer counts, and a list of strategic recommendations.
+</ResponseField>
+
+<ResponseField name="compatibility_score" type="integer">
+  Numeric compatibility score from 0 to 100. Starts at 100 and is reduced when issues are detected (e.g., excess canopy density reduces the score by 20 points).
+</ResponseField>
+
+### Example
+
+```bash
+curl http://localhost:8001/api/plots/1/analyze
+```
+
+```json
+{
+  "status": "success",
+  "counts": {
+    "overstory": 1,
+    "middle": 1,
+    "understory": 1,
+    "vertical": 1
+  },
+  "advice": "AI Analysis Result:\n- Architecture: Full Multi-Tier\n- Components: 1 Overstory, 1 Middle, 1 Understory, 1 Vertical\n\n**Strategic Recommendations:**\n✅ **Excellent Stratification**: Your crop architecture is well-balanced and follows multi-tier best practices.",
+  "compatibility_score": 100
+}
+```
+
+<Tip>
+  A `compatibility_score` of 100 means no structural issues were detected. Scores below 80 indicate at least one significant imbalance — read the `advice` field for specific guidance on which layers to adjust.
+</Tip>
